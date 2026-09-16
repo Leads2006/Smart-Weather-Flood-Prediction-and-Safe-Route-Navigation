@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>{% block title %}AI Weather Detection & Flood Prediction System{% endblock %}</title>
+    
+    <!-- Meta tags for SEO & preview -->
+    <meta name="description" content="AI-based weather detection and flood prediction system using machine learning without IoT hardware." />
+    
+    <!-- Stylesheets -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+    
+    <!-- Libraries -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+</head>
+<body>
+    <div class="app-shell">
+        <!-- Sidebar Navigation -->
+        <aside class="sidebar">
+            <div class="brand">
+                <div class="brand-icon">
+                    <i class="fa-solid fa-cloud-showers-heavy"></i>
+                </div>
+                <div class="brand-title">
+                    <h2>HydroAI Sentinel</h2>
+                    <p>Flood Watch & AI Weather</p>
+                </div>
+            </div>
+            
+            <nav>
+                <a href="/" class="nav-item">
+                    <i class="fa-solid fa-house"></i>
+                    <span>Home</span>
+                </a>
+                <a href="/dashboard" class="nav-item">
+                    <i class="fa-solid fa-gauge-high"></i>
+                    <span>Dashboard</span>
+                </a>
+                <a href="/flood" class="nav-item">
+                    <i class="fa-solid fa-triangle-exclamation"></i>
+                    <span>Flood Prediction</span>
+                </a>
+                <a href="/map" class="nav-item">
+                    <i class="fa-solid fa-map-location-dot"></i>
+                    <span>Interactive Map</span>
+                </a>
+                <a href="/history" class="nav-item">
+                    <i class="fa-solid fa-chart-line"></i>
+                    <span>Historical Data</span>
+                </a>
+                <a href="/about" class="nav-item">
+                    <i class="fa-solid fa-circle-info"></i>
+                    <span>About Project</span>
+                </a>
+            </nav>
+
+            <div class="sidebar-footer">
+                <div class="status-badge">
+                    <span class="pulse-dot"></span>
+                    <span>ML Engine Active</span>
+                </div>
+                <p style="margin-top: 0.25rem;">Zero Hardware / No IoT</p>
+            </div>
+        </aside>
+
+        <!-- Main Content View -->
+        <main class="main-content">
+            {% block content %}{% endblock %}
+        </main>
+    </div>
+
+    <!-- Client-side JavaScript -->
+    <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+    {% block scripts %}{% endblock %}
+</body>
+</html>

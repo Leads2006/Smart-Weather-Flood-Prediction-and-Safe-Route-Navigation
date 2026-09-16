@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Flood Prediction Simulator | HydroAI Sentinel</title>
+    <meta name="description" content="AI-based weather detection and flood prediction system using machine learning without IoT hardware." />
+    
+    <!-- Stylesheets & Fonts -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="/static/css/style.css" />
+    
+    <!-- Libraries -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+</head>
+<body>
+    <div class="app-shell">
+        <!-- Sidebar Navigation -->
+        <aside class="sidebar">
+            <div class="brand">
+                <div class="brand-icon">
+                    <i class="fa-solid fa-cloud-showers-heavy"></i>
+                </div>
+                <div class="brand-title">
+                    <h2>HydroAI Sentinel</h2>
+                    <p>Flood Watch & AI Weather</p>
+                </div>
+            </div>
+            
+            <nav>
+                <a href="/" class="nav-item">
+                    <i class="fa-solid fa-house"></i>
+                    <span>Home</span>
+                </a>
+                <a href="/dashboard" class="nav-item">
+                    <i class="fa-solid fa-gauge-high"></i>
+                    <span>Dashboard</span>
+                </a>
+                <a href="/flood" class="nav-item active">
+                    <i class="fa-solid fa-triangle-exclamation"></i>
+                    <span>Flood Prediction</span>
+                </a>
+                <a href="/map" class="nav-item">
+                    <i class="fa-solid fa-map-location-dot"></i>
+                    <span>Interactive Map</span>
+                </a>
+                <a href="/route" class="nav-item">
+                    <i class="fa-solid fa-route"></i>
+                    <span>Safe Route Finder</span>
+                </a>
+                <a href="/history" class="nav-item">
+                    <i class="fa-solid fa-chart-line"></i>
+                    <span>Historical Data</span>
+                </a>
+                <a href="/about" class="nav-item">
+                    <i class="fa-solid fa-circle-info"></i>
+                    <span>About Project</span>
+                </a>
+            </nav>
+
+            <div class="sidebar-footer">
+                <div class="status-badge">
+                    <span class="pulse-dot"></span>
+                    <span>ML Engine Active</span>
+                </div>
+                <p style="margin-top: 0.25rem;">Zero Hardware / No IoT</p>
+            </div>
+        </aside>
+
+        <!-- Main Content View -->
+        <main class="main-content">
+            <div class="page-header">
+                <div class="page-title">
+                    <h1>AI Flood Risk Predictor & Simulator</h1>
+                    <p>Simulate meteorological scenarios and run Random Forest machine learning inference in real time.</p>
+                </div>
+            </div>
+
+            <div class="simulator-layout">
+                <!-- Input Form Column -->
+                <div class="glass-card">
+                    <h3 style="font-size: 1.2rem; color: #fff; margin-bottom: 1.25rem;">
+                        <i class="fa-solid fa-sliders" style="color: var(--primary-cyan); margin-right: 0.5rem;"></i>
+                        Environmental Parameter Controls
+                    </h3>
+
+                    <form id="flood-sim-form" onsubmit="event.preventDefault(); runFloodPrediction();">
+                        <div class="form-group">
+                            <label for="sim-city">Location / City Name</label>
+                            <input type="text" id="sim-city" class="form-control" value="Simulation Location" oninput="runFloodPrediction()" required />
+                        </div>
+
+                        <div class="form-group">
+                            <label for="sim-rainfall">Rainfall Volume (mm in 24h)</label>
+                            <div class="slider-wrap">
+                                <input type="range" id="sim-rainfall" min="0" max="250" step="0.5" value="65.0" oninput="document.getElementById('val-sim-rainfall').innerText = this.value + ' mm'; runFloodPrediction();" />
+                                <span class="slider-val" id="val-sim-rainfall">65.0 mm</span>
+                            </div>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="sim-water-level">Water Level in Channels/Rivers (meters)</label>
+                            <div class="slider-wrap">
+                                <input type="range" id="sim-water-level" min="0.1" max="5.5" step="0.1" value="2.2" oninput="document.getElementById('val-sim-water').innerText = this.value + ' m'; runFloodPrediction();" />
+                                <span class="slider-val" id="val-sim-water">2.2 m</span>
+                            </div>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="sim-humidity">Relative Humidity (%)</label>
+                            <div class="slider-wrap">
+                                <input type="range" id="sim-humidity" min="20" max="100" step="1" value="88" oninput="document.getElementById('val-sim-humidity').innerText = this.value + ' %'; runFloodPrediction();" />
+                                <span class="slider-val" id="val-sim-humidity">88 %</span>
+                            </div>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="sim-temp">Temperature (°C)</label>
+                            <div class="slider-wrap">
+                                <input type="range" id="sim-temp" min="-5" max="45" step="0.5" value="29.0" oninput="document.getElementById('val-sim-temp').innerText = this.value + ' °C'; runFloodPrediction();" />
+                                <span class="slider-val" id="val-sim-temp">29.0 °C</span>
+                            </div>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="sim-wind">Wind Speed (km/h)</label>
+                            <div class="slider-wrap">
+                                <input type="range" id="sim-wind" min="0" max="90" step="1" value="28" oninput="document.getElementById('val-sim-wind').innerText = this.value + ' km/h'; runFloodPrediction();" />
+                                <span class="slider-val" id="val-sim-wind">28 km/h</span>
+                            </div>
+                        </div>
+
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
+                            <div class="form-group">
+                                <label for="sim-season">Season</label>
+                                <select id="sim-season" class="form-control" onchange="runFloodPrediction()">
+                                    <option value="monsoon" selected>Monsoon / Rainy</option>
+                                    <option value="summer">Summer</option>
+                                    <option value="autumn">Autumn</option>
+                                    <option value="winter">Winter</option>
+                                    <option value="spring">Spring</option>
+                                </select>
+                            </div>
+
+                            <div class="form-group">
+                                <label for="sim-pattern">Weather Pattern</label>
+                                <select id="sim-pattern" class="form-control" onchange="runFloodPrediction()">
+                                    <option value="stormy" selected>Stormy / Heavy Rain</option>
+                                    <option value="rainy">Rainy</option>
+                                    <option value="cloudy">Cloudy</option>
+                                    <option value="clear">Clear Skies</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <button type="submit" class="btn-predict" style="margin-top: 1rem;">
+                            <i class="fa-solid fa-wand-magic-sparkles"></i>
+                            <span>Run Machine Learning Inference</span>
+                        </button>
+                    </form>
+                </div>
+
+                <!-- Output & Gauge Results Column -->
+                <div style="display: flex; flex-direction: column; gap: 1.5rem;">
+                    <div class="glass-card gauge-box">
+                        <h3 style="font-size: 1.1rem; color: var(--text-muted); margin-bottom: 1.25rem;">
+                            PREDICTED FLOOD PROBABILITY
+                        </h3>
+
+                        <div class="gauge-circle" id="sim-gauge-circle">
+                            <div class="gauge-inner">
+                                <div class="gauge-val" id="sim-prob-val">99.0%</div>
+                                <div class="gauge-lbl" id="sim-risk-badge-text">High Risk</div>
+                            </div>
+                        </div>
+
+                        <div class="badge risk-high" id="sim-risk-badge" style="font-size: 0.9rem; padding: 0.5rem 1.25rem;">
+                            HIGH FLOOD RISK DETECTED
+                        </div>
+                    </div>
+
+                    <div class="glass-card">
+                        <h4 style="color: #fff; font-size: 1.05rem; margin-bottom: 0.75rem;">
+                            <i class="fa-solid fa-list-check" style="color: var(--primary-cyan); margin-right: 0.4rem;"></i>
+                            Risk Breakdown & Safety Advice
+                        </h4>
+
+                        <div style="margin-bottom: 1rem;">
+                            <span style="font-size: 0.8rem; color: var(--text-sub); text-transform: uppercase;">Primary Risk Drivers</span>
+                            <ul id="sim-factors-list" style="margin-top: 0.35rem; padding-left: 1.25rem; font-size: 0.9rem; color: var(--text-muted);">
+                                <li>Heavy rainfall (65.0 mm)</li>
+                                <li>High water level in local channels (2.2 m)</li>
+                            </ul>
+                        </div>
+
+                        <div style="padding: 0.85rem; background: rgba(0, 0, 0, 0.25); border-radius: var(--radius-sm); border-left: 3px solid var(--primary-cyan);">
+                            <span style="font-size: 0.78rem; color: var(--primary-cyan); font-weight: 700; text-transform: uppercase;">Recommended Safety Action</span>
+                            <p id="sim-advice-text" style="font-size: 0.88rem; color: #fff; margin-top: 0.25rem;">
+                                Warning: High Live Flood Threat Detected! Evacuate low-lying river/coastal areas and prepare emergency kits.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- Client-side JavaScript -->
+    <script src="/static/js/app.js"></script>
+</body>
+</html>

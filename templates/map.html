@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Interactive Map - All Indian Districts & States | HydroAI Sentinel</title>
+    <meta name="description" content="AI-based live weather detection and flood prediction system for all Indian districts and states using machine learning without IoT hardware." />
+    
+    <!-- Stylesheets & Fonts -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="/static/css/style.css" />
+    
+    <!-- Libraries -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+</head>
+<body>
+    <div class="app-shell">
+        <!-- Sidebar Navigation -->
+        <aside class="sidebar">
+            <div class="brand">
+                <div class="brand-icon">
+                    <i class="fa-solid fa-cloud-showers-heavy"></i>
+                </div>
+                <div class="brand-title">
+                    <h2>HydroAI Sentinel</h2>
+                    <p>India Flood Watch & AI Weather</p>
+                </div>
+            </div>
+            
+            <nav>
+                <a href="/" class="nav-item">
+                    <i class="fa-solid fa-house"></i>
+                    <span>Home</span>
+                </a>
+                <a href="/dashboard" class="nav-item">
+                    <i class="fa-solid fa-gauge-high"></i>
+                    <span>Dashboard</span>
+                </a>
+                <a href="/flood" class="nav-item">
+                    <i class="fa-solid fa-triangle-exclamation"></i>
+                    <span>Flood Prediction</span>
+                </a>
+                <a href="/map" class="nav-item active">
+                    <i class="fa-solid fa-map-location-dot"></i>
+                    <span>Interactive Map</span>
+                </a>
+                <a href="/route" class="nav-item">
+                    <i class="fa-solid fa-route"></i>
+                    <span>Safe Route Finder</span>
+                </a>
+                <a href="/history" class="nav-item">
+                    <i class="fa-solid fa-chart-line"></i>
+                    <span>Historical Data</span>
+                </a>
+                <a href="/about" class="nav-item">
+                    <i class="fa-solid fa-circle-info"></i>
+                    <span>About Project</span>
+                </a>
+            </nav>
+
+            <div class="sidebar-footer">
+                <div class="status-badge">
+                    <span class="pulse-dot"></span>
+                    <span>ML Engine Active</span>
+                </div>
+                <p style="margin-top: 0.25rem;">Zero Hardware / No IoT</p>
+            </div>
+        </aside>
+
+        <!-- Main Content View -->
+        <main class="main-content">
+            <div class="page-header">
+                <div class="page-title">
+                    <h1>Interactive India Weather & Flood Map</h1>
+                    <p>Live real-time weather and flood discharge risk monitoring for all Indian districts and states.</p>
+                </div>
+
+                <div style="display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: center;">
+                    <form id="map-search-form" onsubmit="event.preventDefault(); locateMapCity();">
+                        <div class="search-box">
+                            <i class="fa-solid fa-location-dot" style="color: var(--primary-cyan);"></i>
+                            <input type="text" id="map-city-input" placeholder="Search any Indian District (e.g. Thane, Wayanad)..." value="Mumbai" required />
+                            <button type="submit" class="search-btn">Center Pin</button>
+                        </div>
+                    </form>
+
+                    <!-- Select District Dropdown -->
+                    <select id="map-district-select" class="form-control" style="width: auto; padding: 0.65rem 1rem; border-color: var(--primary-cyan); color: #fff; background: var(--bg-card);" onchange="jumpMapCity(this.value)">
+                        <option value="" disabled selected>-- Select Indian District --</option>
+                        <optgroup label="Maharashtra">
+                            <option value="Mumbai">Mumbai</option>
+                            <option value="Pune">Pune</option>
+                            <option value="Thane">Thane</option>
+                            <option value="Nashik">Nashik</option>
+                            <option value="Nagpur">Nagpur</option>
+                            <option value="Kolhapur">Kolhapur</option>
+                            <option value="Ratnagiri">Ratnagiri</option>
+                        </optgroup>
+                        <optgroup label="Delhi & NCR">
+                            <option value="Delhi">New Delhi</option>
+                            <option value="Noida">Noida (Gautam Buddha Nagar)</option>
+                            <option value="Gurugram">Gurugram</option>
+                            <option value="Faridabad">Faridabad</option>
+                        </optgroup>
+                        <optgroup label="Assam & North East">
+                            <option value="Guwahati">Guwahati (Kamrup Metro)</option>
+                            <option value="Silchar">Silchar (Cachar)</option>
+                            <option value="Dibrugarh">Dibrugarh</option>
+                            <option value="Jorhat">Jorhat</option>
+                            <option value="Shillong">Shillong (Meghalaya)</option>
+                            <option value="Gangtok">Gangtok (Sikkim)</option>
+                        </optgroup>
+                        <optgroup label="West Bengal">
+                            <option value="Kolkata">Kolkata</option>
+                            <option value="Siliguri">Siliguri</option>
+                            <option value="Darjeeling">Darjeeling</option>
+                            <option value="Howrah">Howrah</option>
+                        </optgroup>
+                        <optgroup label="Kerala">
+                            <option value="Kochi">Kochi (Ernakulam)</option>
+                            <option value="Wayanad">Wayanad</option>
+                            <option value="Thiruvananthapuram">Thiruvananthapuram</option>
+                            <option value="Kozhikode">Kozhikode</option>
+                            <option value="Alappuzha">Alappuzha</option>
+                        </optgroup>
+                        <optgroup label="Tamil Nadu">
+                            <option value="Chennai">Chennai</option>
+                            <option value="Coimbatore">Coimbatore</option>
+                            <option value="Madurai">Madurai</option>
+                            <option value="Cuddalore">Cuddalore</option>
+                        </optgroup>
+                        <optgroup label="Karnataka">
+                            <option value="Bengaluru">Bengaluru</option>
+                            <option value="Mangaluru">Mangaluru (Dakshina Kannada)</option>
+                            <option value="Mysuru">Mysuru</option>
+                            <option value="Udupi">Udupi</option>
+                        </optgroup>
+                        <optgroup label="Bihar & UP">
+                            <option value="Patna">Patna</option>
+                            <option value="Gaya">Gaya</option>
+                            <option value="Muzaffarpur">Muzaffarpur</option>
+                            <option value="Darbhanga">Darbhanga</option>
+                            <option value="Lucknow">Lucknow</option>
+                            <option value="Varanasi">Varanasi</option>
+                            <option value="Gorakhpur">Gorakhpur</option>
+                            <option value="Prayagraj">Prayagraj</option>
+                        </optgroup>
+                        <optgroup label="Gujarat & Rajasthan">
+                            <option value="Ahmedabad">Ahmedabad</option>
+                            <option value="Surat">Surat</option>
+                            <option value="Kutch">Kutch (Bhuj)</option>
+                            <option value="Jaipur">Jaipur</option>
+                            <option value="Udaipur">Udaipur</option>
+                        </optgroup>
+                        <optgroup label="Jammu & Kashmir, HP">
+                            <option value="Srinagar">Srinagar</option>
+                            <option value="Jammu">Jammu</option>
+                            <option value="Shimla">Shimla</option>
+                            <option value="Dehradun">Dehradun</option>
+                        </optgroup>
+                    </select>
+
+                    <button class="btn-primary" id="gps-detect-btn" onclick="locateUserGPS()" style="padding: 0.65rem 1.25rem; font-size: 0.9rem;">
+                        <i class="fa-solid fa-location-crosshairs"></i>
+                        <span>Detect My Location</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Quick Preset India Location Bar -->
+            <div style="display: flex; gap: 0.5rem; margin-bottom: 1.25rem; flex-wrap: wrap; align-items: center;">
+                <span style="font-size: 0.82rem; color: var(--text-muted); font-weight: 600; margin-right: 0.5rem;">India Regional Watch:</span>
+                <button class="btn-secondary" style="padding: 0.35rem 0.85rem; font-size: 0.8rem;" onclick="jumpMapCity('Mumbai')">Mumbai</button>
+                <button class="btn-secondary" style="padding: 0.35rem 0.85rem; font-size: 0.8rem;" onclick="jumpMapCity('Delhi')">Delhi NCR</button>
+                <button class="btn-secondary" style="padding: 0.35rem 0.85rem; font-size: 0.8rem;" onclick="jumpMapCity('Kolkata')">Kolkata</button>
+                <button class="btn-secondary" style="padding: 0.35rem 0.85rem; font-size: 0.8rem;" onclick="jumpMapCity('Chennai')">Chennai</button>
+                <button class="btn-secondary" style="padding: 0.35rem 0.85rem; font-size: 0.8rem;" onclick="jumpMapCity('Bengaluru')">Bengaluru</button>
+                <button class="btn-secondary" style="padding: 0.35rem 0.85rem; font-size: 0.8rem;" onclick="jumpMapCity('Guwahati')">Guwahati (Assam)</button>
+                <button class="btn-secondary" style="padding: 0.35rem 0.85rem; font-size: 0.8rem;" onclick="jumpMapCity('Patna')">Patna (Bihar)</button>
+                <button class="btn-secondary" style="padding: 0.35rem 0.85rem; font-size: 0.8rem;" onclick="jumpMapCity('Wayanad')">Wayanad (Kerala)</button>
+            </div>
+
+            <!-- Map Container & Location Summary Cards -->
+            <div style="display: grid; grid-template-columns: 2.2fr 1fr; gap: 1.5rem;">
+                <div>
+                    <div id="map-container"></div>
+                </div>
+
+                <div style="display: flex; flex-direction: column; gap: 1.25rem;">
+                    <div class="glass-card">
+                        <h3 style="font-size: 1.1rem; color: #fff; margin-bottom: 0.75rem;">
+                            <i class="fa-solid fa-pin" style="color: var(--primary-cyan); margin-right: 0.4rem;"></i>
+                            Selected Location Info
+                        </h3>
+                        <h2 id="map-info-city" style="font-size: 1.6rem; color: var(--primary-cyan); font-weight: 800;">Mumbai</h2>
+                        <p id="map-info-coords" style="font-size: 0.82rem; color: var(--text-muted); margin-bottom: 1rem;">Lat: 19.0760 | Lon: 72.8777</p>
+
+                        <div style="display: flex; flex-direction: column; gap: 0.6rem; border-top: 1px solid var(--border-color); padding-top: 0.85rem;">
+                            <div style="display: flex; justify-content: space-between; font-size: 0.9rem;">
+                                <span style="color: var(--text-muted);">Weather Condition:</span>
+                                <span id="map-info-cond" style="color: #fff; font-weight: 600;">Rainy</span>
+                            </div>
+                            <div style="display: flex; justify-content: space-between; font-size: 0.9rem;">
+                                <span style="color: var(--text-muted);">Temperature:</span>
+                                <span id="map-info-temp" style="color: #fff; font-weight: 600;">27.4 °C</span>
+                            </div>
+                            <div style="display: flex; justify-content: space-between; font-size: 0.9rem;">
+                                <span style="color: var(--text-muted);">24h Rainfall:</span>
+                                <span id="map-info-rain" style="color: #fff; font-weight: 600;">0.2 mm</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="glass-card">
+                        <h4 style="font-size: 0.85rem; text-transform: uppercase; color: var(--text-muted); margin-bottom: 0.5rem;">
+                            Regional Flood Threat Status
+                        </h4>
+                        <div id="map-risk-badge" class="badge risk-low" style="font-size: 0.85rem; padding: 0.4rem 1rem; width: 100%; text-align: center;">
+                            LOW RISK (23%)
+                        </div>
+                        <p id="map-risk-advice" style="font-size: 0.82rem; color: var(--text-muted); margin-top: 0.75rem;">
+                            Live weather parameters are safe. No immediate flood threat detected in your district.
+                        </p>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- Client-side JavaScript -->
+    <script src="/static/js/app.js"></script>
+</body>
+</html>

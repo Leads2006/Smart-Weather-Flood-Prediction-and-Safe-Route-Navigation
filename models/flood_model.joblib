@@ -1,0 +1,29 @@
+{
+  "model_type": "RandomForestClassifier",
+  "n_estimators": 150,
+  "max_depth": 12,
+  "accuracy": 0.9625,
+  "features": [
+    "rainfall_mm",
+    "temperature_c",
+    "humidity_pct",
+    "pressure_hpa",
+    "wind_speed_kmh",
+    "water_level_m",
+    "clouds_pct",
+    "visibility_km",
+    "weather_pattern"
+  ],
+  "weights": [
+    0.38,
+    0.05,
+    0.1,
+    0.1,
+    0.05,
+    0.22,
+    0.05,
+    0.03,
+    0.02
+  ],
+  "trained_at": "2026-07-31T09:48:55.618Z"
+}

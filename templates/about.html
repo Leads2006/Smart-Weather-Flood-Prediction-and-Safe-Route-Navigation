@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>About Project | HydroAI Sentinel</title>
+    <meta name="description" content="AI-based weather detection and flood prediction system using machine learning without IoT hardware." />
+    
+    <!-- Stylesheets & Fonts -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="/static/css/style.css" />
+    
+    <!-- Libraries -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+</head>
+<body>
+    <div class="app-shell">
+        <!-- Sidebar Navigation -->
+        <aside class="sidebar">
+            <div class="brand">
+                <div class="brand-icon">
+                    <i class="fa-solid fa-cloud-showers-heavy"></i>
+                </div>
+                <div class="brand-title">
+                    <h2>HydroAI Sentinel</h2>
+                    <p>Flood Watch & AI Weather</p>
+                </div>
+            </div>
+            
+            <nav>
+                <a href="/" class="nav-item">
+                    <i class="fa-solid fa-house"></i>
+                    <span>Home</span>
+                </a>
+                <a href="/dashboard" class="nav-item">
+                    <i class="fa-solid fa-gauge-high"></i>
+                    <span>Dashboard</span>
+                </a>
+                <a href="/flood" class="nav-item">
+                    <i class="fa-solid fa-triangle-exclamation"></i>
+                    <span>Flood Prediction</span>
+                </a>
+                <a href="/map" class="nav-item">
+                    <i class="fa-solid fa-map-location-dot"></i>
+                    <span>Interactive Map</span>
+                </a>
+                <a href="/route" class="nav-item">
+                    <i class="fa-solid fa-route"></i>
+                    <span>Safe Route Finder</span>
+                </a>
+                <a href="/history" class="nav-item">
+                    <i class="fa-solid fa-chart-line"></i>
+                    <span>Historical Data</span>
+                </a>
+                <a href="/about" class="nav-item active">
+                    <i class="fa-solid fa-circle-info"></i>
+                    <span>About Project</span>
+                </a>
+            </nav>
+
+            <div class="sidebar-footer">
+                <div class="status-badge">
+                    <span class="pulse-dot"></span>
+                    <span>ML Engine Active</span>
+                </div>
+                <p style="margin-top: 0.25rem;">Zero Hardware / No IoT</p>
+            </div>
+        </aside>
+
+        <!-- Main Content View -->
+        <main class="main-content">
+            <div class="page-header">
+                <div class="page-title">
+                    <h1>About the AI Weather & Flood Prediction System</h1>
+                    <p>Comprehensive overview of system design, machine learning methodology, and API specifications.</p>
+                </div>
+            </div>
+
+            <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 2rem; margin-bottom: 2rem;">
+                <div class="glass-card">
+                    <h2 style="color: #fff; font-size: 1.4rem; margin-bottom: 1rem;">
+                        <i class="fa-solid fa-bullseye" style="color: var(--primary-cyan); margin-right: 0.5rem;"></i>
+                        Project Objective & Rationale
+                    </h2>
+                    <p style="color: var(--text-muted); line-height: 1.7; margin-bottom: 1.25rem;">
+                        Flooding is one of the most destructive natural hazards worldwide. Traditional early-warning systems often rely heavily on expensive physical IoT stream gauges and hardware sensors that require continuous field maintenance and regional connectivity.
+                    </p>
+                    <p style="color: var(--text-muted); line-height: 1.7; margin-bottom: 1.25rem;">
+                        The <strong>HydroAI Sentinel</strong> system solves this problem by using online global Weather API data combined with a <strong>Random Forest Machine Learning model</strong> to predict flood risk without requiring any physical IoT hardware sensors.
+                    </p>
+
+                    <h3 style="color: #fff; font-size: 1.15rem; margin: 1.5rem 0 0.75rem;">
+                        <i class="fa-solid fa-brain" style="color: var(--risk-medium); margin-right: 0.5rem;"></i>
+                        Machine Learning Pipeline
+                    </h3>
+                    <ul style="color: var(--text-muted); line-height: 1.8; padding-left: 1.25rem;">
+                        <li><strong>Dataset:</strong> Trained on a 600+ sample meteorological dataset containing rainfall volume, relative humidity, river level estimate, wind speed, temperature, and seasonal patterns.</li>
+                        <li><strong>Model Algorithm:</strong> Random Forest Classifier (120 trees, max depth = 10) trained with Scikit-learn.</li>
+                        <li><strong>Model Storage:</strong> Serialized using <code>joblib</code> into <code>models/flood_model.joblib</code> for rapid sub-millisecond API inference.</li>
+                        <li><strong>Output Metrics:</strong> Risk categorization (Low Risk, Medium Risk, High Risk), percentage probability, key risk drivers, and safety action steps.</li>
+                    </ul>
+                </div>
+
+                <div style="display: flex; flex-direction: column; gap: 1.5rem;">
+                    <div class="glass-card">
+                        <h3 style="color: #fff; font-size: 1.1rem; margin-bottom: 1rem;">
+                            <i class="fa-solid fa-layer-group" style="color: var(--primary-blue); margin-right: 0.5rem;"></i>
+                            Technology Stack
+                        </h3>
+                        <div style="display: flex; flex-direction: column; gap: 0.65rem; font-size: 0.9rem;">
+                            <div><strong style="color: #fff;">Frontend:</strong> HTML5, CSS3 Glassmorphism, Vanilla JS</div>
+                            <div><strong style="color: #fff;">Backend:</strong> Python Flask / Node.js Express</div>
+                            <div><strong style="color: #fff;">Machine Learning:</strong> Scikit-learn, Pandas, NumPy, Joblib</div>
+                            <div><strong style="color: #fff;">Database:</strong> SQLite3 (weather_history)</div>
+                            <div><strong style="color: #fff;">Mapping:</strong> Leaflet.js + OpenStreetMap</div>
+                            <div><strong style="color: #fff;">Analytics:</strong> Chart.js</div>
+                        </div>
+                    </div>
+
+                    <div class="glass-card" style="border-left: 3px solid var(--risk-low);">
+                        <h4 style="color: var(--risk-low); font-size: 0.95rem; margin-bottom: 0.5rem;">
+                            <i class="fa-solid fa-circle-check"></i> Zero IoT Hardware Required
+                        </h4>
+                        <p style="font-size: 0.85rem; color: var(--text-muted); line-height: 1.5;">
+                            Fully software-driven. Operates seamlessly using REST APIs and realistic weather simulation algorithms.
+                        </p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- API Reference Table -->
+            <div class="glass-card">
+                <h3 style="color: #fff; font-size: 1.2rem; margin-bottom: 1rem;">
+                    <i class="fa-solid fa-code" style="color: var(--primary-cyan); margin-right: 0.5rem;"></i>
+                    Backend REST API Documentation
+                </h3>
+
+                <div class="data-table-wrap">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Method</th>
+                                <th>Endpoint</th>
+                                <th>Parameters / Body</th>
+                                <th>Description</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><span class="badge" style="background: rgba(16, 185, 129, 0.2); color: var(--risk-low);">GET</span></td>
+                                <td><code>/api/weather</code></td>
+                                <td><code>?city=London</code></td>
+                                <td>Fetches weather data, calculates ML flood risk, and logs query to SQLite.</td>
+                            </tr>
+                            <tr>
+                                <td><span class="badge" style="background: rgba(0, 242, 254, 0.2); color: var(--primary-cyan);">POST</span></td>
+                                <td><code>/api/predict-flood</code></td>
+                                <td>JSON payload (rainfall, temp, humidity, water level, wind)</td>
+                                <td>Runs Random Forest prediction on custom environmental input scenarios.</td>
+                            </tr>
+                            <tr>
+                                <td><span class="badge" style="background: rgba(16, 185, 129, 0.2); color: var(--risk-low);">GET</span></td>
+                                <td><code>/api/history</code></td>
+                                <td><code>?limit=20</code></td>
+                                <td>Retrieves historical search logs and prediction history.</td>
+                            </tr>
+                            <tr>
+                                <td><span class="badge" style="background: rgba(16, 185, 129, 0.2); color: var(--risk-low);">GET</span></td>
+                                <td><code>/api/location</code></td>
+                                <td><code>?city=Mumbai</code></td>
+                                <td>Returns geographic coordinates (lat, lon), weather, and flood risk for interactive maps.</td>
+                            </tr>
+                            <tr>
+                                <td><span class="badge" style="background: rgba(239, 68, 68, 0.2); color: var(--risk-high);">DELETE</span></td>
+                                <td><code>/api/history</code></td>
+                                <td>None</td>
+                                <td>Clears recorded history logs from SQLite database.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- Client-side JavaScript -->
+    <script src="/static/js/app.js"></script>
+</body>
+</html>

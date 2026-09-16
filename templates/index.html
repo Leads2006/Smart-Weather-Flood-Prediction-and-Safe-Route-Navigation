@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>HydroAI Sentinel - Real-Time AI Weather Detection & Flood Prediction</title>
+  <meta name="description" content="Production-ready AI weather detection and Random Forest flood risk prediction system with live data, Leaflet interactive mapping, and historical analytics.">
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+  <!-- FontAwesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+
+  <!-- Custom Glassmorphism Styles -->
+  <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+
+  <!-- App Header -->
+  <header class="app-header">
+    <div class="header-container">
+      <a href="/" class="brand">
+        <div class="brand-icon">
+          <i class="fas fa-cloud-showers-water"></i>
+        </div>
+        <div class="brand-text">
+          <h1>HydroAI Sentinel</h1>
+          <p>AI Weather & Flood Predictor</p>
+        </div>
+      </a>
+
+      <div class="header-nav-links">
+        <a href="/" class="active"><i class="fas fa-house"></i> Home</a>
+        <a href="/map"><i class="fas fa-map-location-dot"></i> Live Map</a>
+        <a href="/flood"><i class="fas fa-triangle-exclamation"></i> Simulator</a>
+        <a href="/route"><i class="fas fa-route"></i> Route Finder</a>
+        <a href="/history"><i class="fas fa-chart-line"></i> History</a>
+        <a href="/about"><i class="fas fa-circle-info"></i> About</a>
+      </div>
+
+      <div class="controls-bar">
+        <form id="searchForm" class="search-box">
+          <i class="fas fa-search search-icon-inside"></i>
+          <input type="text" id="searchInput" class="search-input" placeholder="Search City, District, State, Pincode..." autocomplete="off">
+          <button type="submit" class="btn btn-primary" style="margin-left: 8px;">Search</button>
+        </form>
+
+        <button id="geoBtn" class="btn" title="Use Browser Geolocation API">
+          <i class="fas fa-location-crosshairs"></i> Detect Location
+        </button>
+
+        <button id="refreshBtn" class="btn" title="Refresh Live Weather Telemetry">
+          <i class="fas fa-sync-alt"></i> Refresh
+        </button>
+
+        <div id="autoRefreshTimer" class="refresh-timer-badge">
+          Auto-refresh in 5:00
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Container -->
+  <main class="main-wrapper">
+
+    <!-- Alert / Toast Banner -->
+    <div id="alertBanner" class="alert-banner">
+      <div class="alert-content">
+        <i class="fas fa-exclamation-triangle"></i>
+        <span id="alertText">Notification message</span>
+      </div>
+      <button id="alertClose" class="alert-close">&times;</button>
+    </div>
+
+    <!-- Hero Weather & AI Flood Risk Row -->
+    <section class="hero-grid">
+      
+      <!-- Current Live Weather Card -->
+      <div class="hero-weather-card">
+        <div class="hero-top">
+          <div class="location-info">
+            <h2 id="locationName">Coimbatore, Tamil Nadu</h2>
+            <div id="coordsText" class="coords-badge"><i class="fas fa-map-marker-alt"></i> Lat: 11.0168° | Lon: 76.9558°</div>
+          </div>
+          <div id="lastUpdated" class="last-updated-tag">Updated: Just now</div>
+        </div>
+
+        <div class="hero-center">
+          <div>
+            <div id="temperatureVal" class="temp-large">30.6°C</div>
+            <div id="feelsLikeVal" class="feels-like-text">Feels like 32.5°C</div>
+          </div>
+
+          <div class="weather-icon-box">
+            <img id="weatherIconImg" class="weather-icon-img" src="https://openweathermap.org/img/wn/02d@2x.png" alt="Weather Status">
+            <div id="weatherDesc" class="weather-desc-text">Partly Cloudy</div>
+          </div>
+        </div>
+
+        <div class="hero-bottom">
+          <div class="hero-mini-stat">
+            <i class="fas fa-umbrella"></i>
+            <span>Rainfall: <strong id="rainfallVal">0.0 mm</strong></span>
+          </div>
+          <div class="hero-mini-stat">
+            <i class="fas fa-tint"></i>
+            <span>Humidity: <strong id="humidityVal">68%</strong></span>
+          </div>
+          <div class="hero-mini-stat">
+            <i class="fas fa-wind"></i>
+            <span>Wind: <strong id="windSpeedVal">18 km/h</strong></span>
+          </div>
+          <div class="hero-mini-stat">
+            <i class="fas fa-gauge-high"></i>
+            <span>Pressure: <strong id="pressureVal">1012 hPa</strong></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- AI Flood Prediction Risk Meter Card -->
+      <div class="flood-risk-card">
+        <div class="card-title-bar">
+          <h3><i class="fas fa-brain" style="color: var(--accent-cyan);"></i> AI Flood Risk Prediction</h3>
+          <span id="riskBadge" class="badge-risk risk-low">Low Risk</span>
+        </div>
+
+        <div class="gauge-wrapper">
+          <div class="gauge-container">
+            <canvas id="gaugeCanvas" class="gauge-canvas" width="160" height="110"></canvas>
+            <div class="gauge-center-text">
+              <div id="probabilityPctText" class="gauge-percentage">18.5%</div>
+              <div class="gauge-label">Probability</div>
+            </div>
+          </div>
+
+          <div class="flood-meta-stats">
+            <div class="meta-row">
+              <span>Flood Threat:</span>
+              <span id="floodStatusText" class="meta-val">NO (SAFE)</span>
+            </div>
+            <div class="meta-row">
+              <span>Model Confidence:</span>
+              <span id="confidencePctText" class="meta-val">96.2%</span>
+            </div>
+            <div class="meta-row">
+              <span>Classifier:</span>
+              <span class="meta-val">RandomForest ML</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="advisory-box">
+          <strong><i class="fas fa-shield-halved"></i> AI Safety Recommendation:</strong>
+          <span id="aiRecommendationText">No immediate flood threat. Continue monitoring weather updates.</span>
+        </div>
+      </div>
+
+    </section>
+
+    <!-- Weather Telemetry Grid (10 Live Metrics Cards) -->
+    <section>
+      <div class="telemetry-section-title">
+        <i class="fas fa-microchip" style="color: var(--accent-cyan);"></i> Weather Telemetry Cards
+      </div>
+
+      <div class="telemetry-grid">
+        <!-- Temperature -->
+        <div class="stat-card">
+          <div class="stat-header">
+            <span class="stat-label">Temperature</span>
+            <div class="stat-icon"><i class="fas fa-temperature-high"></i></div>
+          </div>
+          <div class="stat-value" id="temperatureVal2">--</div>
+          <div class="stat-subtext" id="feelsLikeVal2">Feels like --</div>
+        </div>
+
+        <!-- Humidity -->
+        <div class="stat-card">
+          <div class="stat-header">
+            <span class="stat-label">Humidity</span>
+            <div class="stat-icon"><i class="fas fa-droplet"></i></div>
+          </div>
+          <div class="stat-value" id="humidityVal2">--</div>
+          <div class="stat-subtext">Relative Moisture</div>
+        </div>
+
+        <!-- Rainfall -->
+        <div class="stat-card">
+          <div class="stat-header">
+            <span class="stat-label">Precipitation</span>
+            <div class="stat-icon"><i class="fas fa-cloud-showers-heavy"></i></div>
+          </div>
+          <div class="stat-value" id="rainfallVal2">--</div>
+          <div class="stat-subtext" id="prevRainfallVal">Prev 24h: 0.0 mm</div>
+        </div>
+
+        <!-- Atmospheric Pressure -->
+        <div class="stat-card">
+          <div class="stat-header">
+            <span class="stat-label">Barometric Pressure</span>
+            <div class="stat-icon"><i class="fas fa-compress-arrows-alt"></i></div>
+          </div>
+          <div class="stat-value" id="pressureVal2">--</div>
+          <div class="stat-subtext">hPa (Surface Level)</div>
+        </div>
+
+        <!-- Wind Speed & Direction -->
+        <div class="stat-card">
+          <div class="stat-header">
+            <span class="stat-label">Wind Velocity</span>
+            <div class="stat-icon"><i class="fas fa-wind"></i></div>
+          </div>
+          <div class="stat-value" id="windSpeedVal2">--</div>
+          <div class="stat-subtext" id="windDirVal">Direction: N/A</div>
+        </div>
+
+        <!-- Cloud Percentage -->
+        <div class="stat-card">
+          <div class="stat-header">
+            <span class="stat-label">Cloud Cover</span>
+            <div class="stat-icon"><i class="fas fa-cloud"></i></div>
+          </div>
+          <div class="stat-value" id="cloudVal">--</div>
+          <div class="stat-subtext">Percentage Over Sky</div>
+        </div>
+
+        <!-- Visibility -->
+        <div class="stat-card">
+          <div class="stat-header">
+            <span class="stat-label">Visibility</span>
+            <div class="stat-icon"><i class="fas fa-eye"></i></div>
+          </div>
+          <div class="stat-value" id="visibilityVal">--</div>
+          <div class="stat-subtext">Kilometers Horizon</div>
+        </div>
+
+        <!-- UV Index -->
+        <div class="stat-card">
+          <div class="stat-header">
+            <span class="stat-label">UV Index</span>
+            <div class="stat-icon"><i class="fas fa-sun"></i></div>
+          </div>
+          <div class="stat-value" id="uvVal">--</div>
+          <div class="stat-subtext">Solar Radiation</div>
+        </div>
+
+        <!-- Air Quality Index -->
+        <div class="stat-card">
+          <div class="stat-header">
+            <span class="stat-label">Air Quality (AQI)</span>
+            <div class="stat-icon"><i class="fas fa-smog"></i></div>
+          </div>
+          <div class="stat-value" id="aqiVal">--</div>
+          <div class="stat-subtext">Environmental Index</div>
+        </div>
+
+        <!-- Sunrise & Sunset -->
+        <div class="stat-card">
+          <div class="stat-header">
+            <span class="stat-label">Sun Schedule</span>
+            <div class="stat-icon"><i class="fas fa-mountain-sun"></i></div>
+          </div>
+          <div class="stat-value" style="font-size: 1.1rem; margin-top: 4px;">
+            <i class="fas fa-sun" style="color: var(--accent-amber);"></i> <span id="sunriseVal">--</span>
+          </div>
+          <div class="stat-subtext" style="font-size: 0.85rem; font-weight: 600; color: #cbd5e1; margin-top: 6px;">
+            <i class="fas fa-moon" style="color: var(--accent-purple);"></i> <span id="sunsetVal">--</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5-Day Weather Forecast -->
+    <section>
+      <div class="telemetry-section-title">
+        <i class="fas fa-calendar-alt" style="color: var(--accent-cyan);"></i> 5-Day Weather Forecast
+      </div>
+      <div id="forecastGrid" class="forecast-grid">
+        <!-- Rendered dynamically by JavaScript -->
+      </div>
+    </section>
+
+    <!-- Interactive Leaflet Map -->
+    <section class="map-card">
+      <div class="telemetry-section-title" style="margin-bottom: 12px;">
+        <i class="fas fa-map-location-dot" style="color: var(--accent-cyan);"></i> Live Geospatial Weather & Flood Marker Map
+      </div>
+      <div id="map"></div>
+    </section>
+
+    <!-- Historical Predictions Table -->
+    <section class="history-section">
+      <div class="telemetry-section-title">
+        <i class="fas fa-history" style="color: var(--accent-cyan);"></i> SQLite Logged Prediction & Weather History
+      </div>
+      <div class="table-responsive">
+        <table class="history-table">
+          <thead>
+            <tr>
+              <th>Timestamp</th>
+              <th>Location</th>
+              <th>Temp (°C)</th>
+              <th>Rain (mm)</th>
+              <th>Wind (km/h)</th>
+              <th>Risk Level</th>
+              <th>Probability</th>
+              <th>Confidence</th>
+            </tr>
+          </thead>
+          <tbody id="historyTableBody">
+            <!-- Rendered dynamically by JavaScript -->
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Footer -->
+  <footer class="app-footer">
+    <p>HydroAI Sentinel &copy; 2026. Production-Ready AI Weather Detection & Flood Risk Prediction System.</p>
+  </footer>
+
+  <!-- Leaflet JS -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <!-- Main Application Logic Script -->
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

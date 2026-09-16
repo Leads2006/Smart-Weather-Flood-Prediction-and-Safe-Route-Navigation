@@ -1,0 +1,16 @@
+{
+  "name": "ai-weather-flood-prediction-system",
+  "version": "1.0.0",
+  "description": "AI-Based Weather Detection and Flood Prediction System without IoT hardware",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js",
+    "test": "node test_server.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "sqlite3": "^6.0.1"
+  }
+}
