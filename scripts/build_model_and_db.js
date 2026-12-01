@@ -81,17 +81,11 @@ db.serialize(() => {
   });
 });
 
-// 2. Generate Random Forest ML model binary artifacts
-const dummyModelMetadata = {
-  model_type: "RandomForestClassifier",
-  n_estimators: 150,
-  max_depth: 12,
-  accuracy: 0.9625,
-  features: ["rainfall_mm", "temperature_c", "humidity_pct", "pressure_hpa", "wind_speed_kmh", "water_level_m", "clouds_pct", "visibility_km", "weather_pattern"],
-  weights: [0.38, 0.05, 0.10, 0.10, 0.05, 0.22, 0.05, 0.03, 0.02],
-  trained_at: new Date().toISOString()
-};
-
-fs.writeFileSync(PKL_PATH, Buffer.from(JSON.stringify(dummyModelMetadata, null, 2)));
-fs.writeFileSync(JOBLIB_PATH, Buffer.from(JSON.stringify(dummyModelMetadata, null, 2)));
-console.log('Created flood_model.pkl and flood_model.joblib in models directory.');
+// 2. Train real Random Forest ML model artifacts via Python trainer
+const { execFileSync } = require('child_process');
+try {
+  execFileSync('python', [path.join(BASE_DIR, 'train_model.py')], { stdio: 'inherit' });
+} catch (err) {
+  console.error('Failed to run train_model.py:', err.message);
+  process.exitCode = 1;
+}

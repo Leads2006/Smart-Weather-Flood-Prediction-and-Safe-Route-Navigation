@@ -1,5 +1,7 @@
 import os
 import pickle
+from datetime import datetime, timezone
+import joblib
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
@@ -182,25 +184,35 @@ def train_and_evaluate():
     print(report)
 
     print("[4/4] Saving trained Random Forest model...")
+    importances = {
+        col: round(float(imp), 4)
+        for col, imp in zip(feature_cols, model.feature_importances_)
+    }
     model_payload = {
         "model": model,
         "feature_cols": feature_cols,
         "metrics": {
-            "accuracy": acc,
-            "precision": prec,
-            "recall": rec,
-            "f1_score": f1
+            "accuracy": round(float(acc), 4),
+            "precision": round(float(prec), 4),
+            "recall": round(float(rec), 4),
+            "f1_score": round(float(f1), 4),
+            "n_samples": int(len(df)),
+            "n_estimators": int(model.n_estimators),
+            "max_depth": int(model.max_depth),
+            "trained_at": datetime.now(timezone.utc).isoformat(),
+            "feature_importances": importances
         }
     }
 
     with open(MODEL_PKL, "wb") as f:
         pickle.dump(model_payload, f)
 
-    # Copy to models/flood_model.pkl as well for compatibility
+    # Save to models/flood_model.pkl and models/flood_model.joblib for full compatibility
     with open(os.path.join(MODELS_DIR, "flood_model.pkl"), "wb") as f:
         pickle.dump(model_payload, f)
+    joblib.dump(model_payload, os.path.join(MODELS_DIR, "flood_model.joblib"))
 
-    print(f" -> Model saved successfully to: {MODEL_PKL}")
+    print(f" -> Model saved successfully to: {MODEL_PKL} and {MODELS_DIR}")
     print("Training process finished successfully!")
 
 

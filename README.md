@@ -55,54 +55,43 @@ wheather/
 - Pip package manager
 - VS Code (or any modern code editor)
 
-### Step 1: Open Project in VS Code
-Open VS Code and navigate to the project directory:
+### Option A: Run Full-Stack Server (Node.js + Python Scikit-learn ML Engine)
 ```bash
-cd d:/wheather
+# 1. Train the Random Forest ML model
+python train_model.py
+
+# 2. Install Node dependencies (if not installed) and start server
+npm install
+npm start
 ```
 
-### Step 2: Create & Activate Virtual Environment
+### Option B: Run Python Flask Backend
 ```bash
-# Windows (PowerShell)
 python -m venv venv
 .\venv\Scripts\Activate.ps1
-```
-
-### Step 3: Install Dependencies
-```bash
 pip install -r requirements.txt
-```
-
-### Step 4: Train Machine Learning Model
-Generate the synthetic dataset and train the Random Forest Classifier model:
-```bash
 python train_model.py
-```
-
-### Step 5: (Optional) Configure OpenWeatherMap API Key
-Create or edit your `.env` file:
-```env
-WEATHER_API_KEY=your_openweather_api_key_here
-```
-> *Note: If `WEATHER_API_KEY` is left blank, the application automatically uses the built-in realistic weather fallback generator for all global cities.*
-
-### Step 6: Launch the Web Application
-```bash
 python app.py
 ```
+
 Open your browser and navigate to: **`http://127.0.0.1:5000`**
 
 ---
 
-## 🔗 REST API Reference
+## 🔗 REST & Real-Time Streaming API Reference
 
-| Endpoint | Method | Parameters | Description |
+| Endpoint | Method | Parameters / Body | Description |
 | :--- | :--- | :--- | :--- |
-| `/api/weather` | `GET` | `?city=London` | Fetches weather data, computes ML flood risk, and logs to SQLite |
-| `/api/predict-flood` | `POST` | JSON Body | Executes ML inference on custom weather scenarios |
-| `/api/history` | `GET` | `?limit=20` | Retrieves logged search history from SQLite database |
+| `/api/weather` | `GET` | `?city=London` or `?lat=...&lon=...` | Fetches live weather + hydro telemetry (OWM / Open-Meteo + GloFAS) |
+| `/api/stream` | `GET` | `?city=Coimbatore&interval=15` | Server-Sent Events (SSE) real-time weather & ML flood risk stream |
+| `/api/predict` | `POST` | JSON Body (`save_history` optional) | Executes real Random Forest ML inference and logs to SQLite |
+| `/api/forecast` | `GET` | `?city=London` | Returns 5-day live weather forecast |
+| `/api/location` | `GET` | `?city=Mumbai` | Returns map pin coordinates, live weather, and ML flood risk status |
+| `/api/route` | `POST` | `{ origin, destination }` | Evaluates highway route waypoints with OSRM + live weather + ML risk |
+| `/api/route/gpx` | `POST` | `{ gpx_xml }` | Parses GPX trackpoints and evaluates flood hazards along the track |
+| `/api/history` | `GET` | `?limit=50` | Retrieves logged search & prediction history from SQLite database |
 | `/api/history` | `DELETE` | None | Resets SQLite history logs |
-| `/api/location` | `GET` | `?city=Mumbai` | Returns map pin coordinates, weather, and risk status |
+| `/api/model-info` | `GET` | None | Returns Random Forest model metrics, features, and importances |
 
 ---
 

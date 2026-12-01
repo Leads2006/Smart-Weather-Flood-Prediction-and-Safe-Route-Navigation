@@ -59,8 +59,13 @@
           <i class="fas fa-sync-alt"></i> Refresh
         </button>
 
+        <button id="streamToggleBtn" class="live-pill" title="Toggle Real-Time SSE Live Telemetry Stream">
+          <span class="pulse-dot"></span>
+          <span id="liveStreamText">LIVE STREAM</span>
+        </button>
+
         <div id="autoRefreshTimer" class="refresh-timer-badge">
-          Auto-refresh in 5:00
+          Syncing live...
         </div>
       </div>
     </div>
@@ -86,7 +91,10 @@
         <div class="hero-top">
           <div class="location-info">
             <h2 id="locationName">Coimbatore, Tamil Nadu</h2>
-            <div id="coordsText" class="coords-badge"><i class="fas fa-map-marker-alt"></i> Lat: 11.0168° | Lon: 76.9558°</div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+              <div id="coordsText" class="coords-badge"><i class="fas fa-map-marker-alt"></i> Lat: 11.0168° | Lon: 76.9558°</div>
+              <div id="dataSourceBadge" class="source-badge"><i class="fas fa-satellite-dish"></i> Connecting Live Feed...</div>
+            </div>
           </div>
           <div id="lastUpdated" class="last-updated-tag">Updated: Just now</div>
         </div>
@@ -149,8 +157,16 @@
               <span id="confidencePctText" class="meta-val">96.2%</span>
             </div>
             <div class="meta-row">
+              <span>River Level Est.:</span>
+              <span id="riverLevelVal" class="meta-val">0.40 m</span>
+            </div>
+            <div class="meta-row">
+              <span>Soil Moisture:</span>
+              <span id="soilMoistureVal" class="meta-val">40%</span>
+            </div>
+            <div class="meta-row">
               <span>Classifier:</span>
-              <span class="meta-val">RandomForest ML</span>
+              <span id="modelMetaVal" class="meta-val">RandomForest ML</span>
             </div>
           </div>
         </div>
@@ -158,6 +174,7 @@
         <div class="advisory-box">
           <strong><i class="fas fa-shield-halved"></i> AI Safety Recommendation:</strong>
           <span id="aiRecommendationText">No immediate flood threat. Continue monitoring weather updates.</span>
+          <div id="reasonText" style="margin-top: 6px; font-size: 0.78rem; color: #94a3b8;"></div>
         </div>
       </div>
 
@@ -288,8 +305,17 @@
 
     <!-- Interactive Leaflet Map -->
     <section class="map-card">
-      <div class="telemetry-section-title" style="margin-bottom: 12px;">
-        <i class="fas fa-map-location-dot" style="color: var(--accent-cyan);"></i> Live Geospatial Weather & Flood Marker Map
+      <div class="telemetry-section-title" style="margin-bottom: 12px; justify-content: space-between; flex-wrap: wrap;">
+        <span><i class="fas fa-map-location-dot" style="color: var(--accent-cyan);"></i> Live Geospatial Weather, Satellite &amp; Flood Radar Map</span>
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+          <span style="font-size: 0.76rem; color: var(--text-muted); font-weight: 500;">Zoom 2–21 • Click anywhere to inspect</span>
+          <button type="button" class="btn-secondary" onclick="toggleMapFullscreen('map', 'dashboard')" style="padding: 5px 12px; font-size: 0.78rem;">
+            <i class="fas fa-maximize"></i> Full Map
+          </button>
+          <a href="/map" class="btn-primary" style="padding: 5px 12px; font-size: 0.78rem; text-decoration: none;">
+            <i class="fas fa-globe"></i> Open Map Explorer
+          </a>
+        </div>
       </div>
       <div id="map"></div>
     </section>

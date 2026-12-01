@@ -81,45 +81,78 @@
             <div class="simulator-layout">
                 <!-- Input Form Column -->
                 <div class="glass-card">
-                    <h3 style="font-size: 1.2rem; color: #fff; margin-bottom: 1.25rem;">
+                    <h3 style="font-size: 1.2rem; color: #fff; margin-bottom: 1rem;">
                         <i class="fa-solid fa-sliders" style="color: var(--primary-cyan); margin-right: 0.5rem;"></i>
                         Environmental Parameter Controls
                     </h3>
 
-                    <form id="flood-sim-form" onsubmit="event.preventDefault(); runFloodPrediction();">
+                    <!-- Load Real-Time City Telemetry into Simulator -->
+                    <div style="display: flex; gap: 0.5rem; margin-bottom: 1.25rem; padding: 0.75rem; background: rgba(6, 182, 212, 0.08); border: 1px solid rgba(6, 182, 212, 0.25); border-radius: var(--radius-md); align-items: center; flex-wrap: wrap;">
+                        <input type="text" id="sim-live-city" class="form-control" value="Coimbatore" placeholder="City to load live weather..." style="flex: 1; min-width: 160px; padding: 0.45rem 0.75rem;" />
+                        <button type="button" id="sim-load-live-btn" class="btn-secondary" onclick="loadLiveWeatherIntoSimulator()" style="padding: 0.48rem 0.95rem; border-color: var(--primary-cyan); color: #38bdf8;">
+                            <i class="fa-solid fa-satellite-dish"></i>
+                            <span>Load Live Weather</span>
+                        </button>
+                    </div>
+
+                    <form id="flood-sim-form" onsubmit="event.preventDefault(); runFloodPrediction(true);">
                         <div class="form-group">
                             <label for="sim-city">Location / City Name</label>
-                            <input type="text" id="sim-city" class="form-control" value="Simulation Location" oninput="runFloodPrediction()" required />
+                            <input type="text" id="sim-city" class="form-control" value="Simulation Location" required />
                         </div>
 
                         <div class="form-group">
                             <label for="sim-rainfall">Rainfall Volume (mm in 24h)</label>
                             <div class="slider-wrap">
-                                <input type="range" id="sim-rainfall" min="0" max="250" step="0.5" value="65.0" oninput="document.getElementById('val-sim-rainfall').innerText = this.value + ' mm'; runFloodPrediction();" />
+                                <input type="range" id="sim-rainfall" min="0" max="250" step="0.5" value="65.0" oninput="document.getElementById('val-sim-rainfall').innerText = this.value + ' mm'; scheduleFloodPrediction();" />
                                 <span class="slider-val" id="val-sim-rainfall">65.0 mm</span>
+                            </div>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="sim-prev-rain">Previous 24h Accumulated Rainfall (mm)</label>
+                            <div class="slider-wrap">
+                                <input type="range" id="sim-prev-rain" min="0" max="250" step="0.5" value="42.0" oninput="document.getElementById('val-sim-prev-rain').innerText = this.value + ' mm'; scheduleFloodPrediction();" />
+                                <span class="slider-val" id="val-sim-prev-rain">42.0 mm</span>
                             </div>
                         </div>
 
                         <div class="form-group">
                             <label for="sim-water-level">Water Level in Channels/Rivers (meters)</label>
                             <div class="slider-wrap">
-                                <input type="range" id="sim-water-level" min="0.1" max="5.5" step="0.1" value="2.2" oninput="document.getElementById('val-sim-water').innerText = this.value + ' m'; runFloodPrediction();" />
+                                <input type="range" id="sim-water-level" min="0.1" max="5.5" step="0.1" value="2.2" oninput="document.getElementById('val-sim-water').innerText = this.value + ' m'; scheduleFloodPrediction();" />
                                 <span class="slider-val" id="val-sim-water">2.2 m</span>
+                            </div>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="sim-soil">Soil Moisture Saturation (%)</label>
+                            <div class="slider-wrap">
+                                <input type="range" id="sim-soil" min="10" max="99" step="1" value="76" oninput="document.getElementById('val-sim-soil').innerText = this.value + ' %'; scheduleFloodPrediction();" />
+                                <span class="slider-val" id="val-sim-soil">76 %</span>
                             </div>
                         </div>
 
                         <div class="form-group">
                             <label for="sim-humidity">Relative Humidity (%)</label>
                             <div class="slider-wrap">
-                                <input type="range" id="sim-humidity" min="20" max="100" step="1" value="88" oninput="document.getElementById('val-sim-humidity').innerText = this.value + ' %'; runFloodPrediction();" />
+                                <input type="range" id="sim-humidity" min="20" max="100" step="1" value="88" oninput="document.getElementById('val-sim-humidity').innerText = this.value + ' %'; scheduleFloodPrediction();" />
                                 <span class="slider-val" id="val-sim-humidity">88 %</span>
+                            </div>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="sim-pressure">Barometric Pressure (hPa)</label>
+                            <div class="slider-wrap">
+                                <input type="range" id="sim-pressure" min="970" max="1030" step="1" value="1001" oninput="document.getElementById('val-sim-pressure').innerText = this.value + ' hPa'; scheduleFloodPrediction();" />
+                                <span class="slider-val" id="val-sim-pressure">1001 hPa</span>
                             </div>
                         </div>
 
                         <div class="form-group">
                             <label for="sim-temp">Temperature (°C)</label>
                             <div class="slider-wrap">
-                                <input type="range" id="sim-temp" min="-5" max="45" step="0.5" value="29.0" oninput="document.getElementById('val-sim-temp').innerText = this.value + ' °C'; runFloodPrediction();" />
+                                <input type="range" id="sim-temp" min="-5" max="45" step="0.5" value="29.0" oninput="document.getElementById('val-sim-temp').innerText = this.value + ' °C'; scheduleFloodPrediction();" />
                                 <span class="slider-val" id="val-sim-temp">29.0 °C</span>
                             </div>
                         </div>
@@ -127,7 +160,7 @@
                         <div class="form-group">
                             <label for="sim-wind">Wind Speed (km/h)</label>
                             <div class="slider-wrap">
-                                <input type="range" id="sim-wind" min="0" max="90" step="1" value="28" oninput="document.getElementById('val-sim-wind').innerText = this.value + ' km/h'; runFloodPrediction();" />
+                                <input type="range" id="sim-wind" min="0" max="90" step="1" value="28" oninput="document.getElementById('val-sim-wind').innerText = this.value + ' km/h'; scheduleFloodPrediction();" />
                                 <span class="slider-val" id="val-sim-wind">28 km/h</span>
                             </div>
                         </div>
@@ -135,7 +168,7 @@
                         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
                             <div class="form-group">
                                 <label for="sim-season">Season</label>
-                                <select id="sim-season" class="form-control" onchange="runFloodPrediction()">
+                                <select id="sim-season" class="form-control" onchange="scheduleFloodPrediction()">
                                     <option value="monsoon" selected>Monsoon / Rainy</option>
                                     <option value="summer">Summer</option>
                                     <option value="autumn">Autumn</option>
@@ -146,7 +179,7 @@
 
                             <div class="form-group">
                                 <label for="sim-pattern">Weather Pattern</label>
-                                <select id="sim-pattern" class="form-control" onchange="runFloodPrediction()">
+                                <select id="sim-pattern" class="form-control" onchange="scheduleFloodPrediction()">
                                     <option value="stormy" selected>Stormy / Heavy Rain</option>
                                     <option value="rainy">Rainy</option>
                                     <option value="cloudy">Cloudy</option>
@@ -155,9 +188,9 @@
                             </div>
                         </div>
 
-                        <button type="submit" class="btn-predict" style="margin-top: 1rem;">
+                        <button type="submit" class="btn-predict" style="margin-top: 1rem; width: 100%;">
                             <i class="fa-solid fa-wand-magic-sparkles"></i>
-                            <span>Run Machine Learning Inference</span>
+                            <span>Run Random Forest Inference & Save to History</span>
                         </button>
                     </form>
                 </div>
@@ -171,13 +204,18 @@
 
                         <div class="gauge-circle" id="sim-gauge-circle">
                             <div class="gauge-inner">
-                                <div class="gauge-val" id="sim-prob-val">99.0%</div>
-                                <div class="gauge-lbl" id="sim-risk-badge-text">High Risk</div>
+                                <div class="gauge-val" id="sim-prob-val">--%</div>
+                                <div class="gauge-lbl" id="sim-risk-badge-text">Analyzing...</div>
                             </div>
                         </div>
 
-                        <div class="badge risk-high" id="sim-risk-badge" style="font-size: 0.9rem; padding: 0.5rem 1.25rem;">
-                            HIGH FLOOD RISK DETECTED
+                        <div class="badge risk-low" id="sim-risk-badge" style="font-size: 0.9rem; padding: 0.5rem 1.25rem;">
+                            INITIALIZING MODEL
+                        </div>
+
+                        <div style="display: flex; gap: 1.5rem; margin-top: 1rem; font-size: 0.82rem; color: var(--text-muted);">
+                            <span>Confidence: <strong id="sim-confidence-val" style="color: #fff;">--%</strong></span>
+                            <span>Engine: <strong id="sim-model-meta" style="color: var(--primary-cyan);">RandomForest ML</strong></span>
                         </div>
                     </div>
 

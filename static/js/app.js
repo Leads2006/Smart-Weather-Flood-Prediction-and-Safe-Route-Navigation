@@ -1,16 +1,18 @@
 /**
  * HydroAI Sentinel - AI Weather Detection & Flood Prediction System
- * Interactive Maps, Geolocation, Random Forest ML Predictor, Safe Route Finder & History Analytics
+ * Real-Time SSE Streaming, Random Forest ML Predictor, Safe Route Finder & History Analytics
  */
 
-// Application Global State
 const appState = {
   city: 'Coimbatore',
   lat: 11.0168,
   lon: 76.9558,
-  autoRefreshIntervalSeconds: 300,
-  secondsRemaining: 300,
+  streamIntervalSeconds: 15,
+  autoRefreshIntervalSeconds: 60,
+  secondsRemaining: 60,
   timerId: null,
+  eventSource: null,
+  streamActive: true,
   dashboardMap: null,
   interactiveMap: null,
   routeMap: null,
@@ -18,14 +20,20 @@ const appState = {
   floodCircle: null,
   interactiveMarker: null,
   interactiveCircle: null,
+  interactiveHotspotsLayer: null,
+  interactiveBaseLayers: null,
+  interactiveCurrentBase: null,
+  interactiveRadarLayer: null,
+  interactiveRadarEnabled: true,
   routeLayerGroup: null,
   currentWeather: null,
   prediction: null,
+  historyRecords: [],
+  simDebounceTimer: null,
   trendChartInstance: null,
   riskDistChartInstance: null
 };
 
-// Preset Coordinate Lookup for Indian Districts & Cities
 const INDIA_CITIES = {
   "Mumbai": { lat: 19.0760, lon: 72.8777, state: "Maharashtra" },
   "Pune": { lat: 18.5204, lon: 73.8567, state: "Maharashtra" },
@@ -116,7 +124,6 @@ const INDIA_CITIES = {
   "Bhubaneswar": { lat: 20.2961, lon: 85.8245, state: "Odisha" }
 };
 
-// Fix Leaflet Default Marker Icon Paths
 function fixLeafletIcons() {
   if (typeof L === 'undefined') return;
   try {
@@ -124,84 +131,277 @@ function fixLeafletIcons() {
     L.Icon.Default.mergeOptions({
       iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',
       iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
-      shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
+      shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png'
     });
   } catch (e) {
-    console.warn("Leaflet icon patch note:", e);
+    console.warn('Leaflet icon patch note:', e);
   }
 }
 
-// Creates a clean, watermark-free Dark Mode tile layer by default,
-// or uses CARTO Dark Matter if an authorized CARTO API key is configured.
 function createDarkTileLayer() {
   const cartoApiKey = (window.CARTO_API_KEY || localStorage.getItem('CARTO_API_KEY') || '').trim();
   if (cartoApiKey) {
     return L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png?key=' + encodeURIComponent(cartoApiKey), {
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
       subdomains: 'abcd',
-      maxZoom: 20
+      maxNativeZoom: 20,
+      maxZoom: 21
     });
   }
-
-  // Watermark-Free Dark Mode utilizing OpenStreetMap tiles with custom dark styling
-  return L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-    maxZoom: 19,
-    className: 'map-tiles-dark'
+  return L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
+    subdomains: 'abcd',
+    maxNativeZoom: 19,
+    maxZoom: 21
   });
 }
 
-// Main Page Initializer on DOM Ready
+const FULL_ZOOM_MAP_OPTIONS = {
+  minZoom: 2,
+  maxZoom: 21,
+  zoomSnap: 0.25,
+  zoomDelta: 0.5,
+  wheelPxPerZoomLevel: 80,
+  worldCopyJump: true,
+  zoomControl: true
+};
+
+function createRealMapLayers() {
+  const street = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    maxNativeZoom: 19,
+    maxZoom: 21
+  });
+
+  const satImagery = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+    attribution: 'Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics',
+    maxNativeZoom: 18,
+    maxZoom: 21
+  });
+  const satLabels = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {
+    attribution: '',
+    maxNativeZoom: 18,
+    maxZoom: 21
+  });
+  const satellite = L.layerGroup([satImagery, satLabels]);
+
+  const terrain = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
+    attribution: 'Map data: &copy; OpenStreetMap contributors, SRTM | Map style: &copy; OpenTopoMap',
+    maxNativeZoom: 17,
+    maxZoom: 21
+  });
+
+  const dark = createDarkTileLayer();
+
+  return {
+    street,
+    satellite,
+    terrain,
+    dark,
+    baseMaps: {
+      'Street Map (OpenStreetMap)': street,
+      'Satellite Hybrid (Esri)': satellite,
+      'Terrain / Topo': terrain,
+      'Dark Mode (CARTO)': dark
+    }
+  };
+}
+
+async function attachLiveRadarOverlays(map, layerControl, autoAddRadar = true, onRadarReady = null) {
+  try {
+    const res = await fetch('/api/map/radar');
+    if (!res.ok) return null;
+    const info = await res.json();
+
+    let primaryRadar = null;
+    if (info.rainviewer_available && info.radar_tile_url) {
+      primaryRadar = L.tileLayer(info.radar_tile_url, {
+        opacity: 0.6,
+        zIndex: 400,
+        maxNativeZoom: 7,
+        maxZoom: 21,
+        attribution: 'Radar &copy; RainViewer'
+      });
+      layerControl.addOverlay(primaryRadar, 'Live Rain Radar (RainViewer)');
+      if (autoAddRadar) primaryRadar.addTo(map);
+    }
+
+    if (info.owm_tiles_enabled) {
+      const owmPrecip = L.tileLayer('/api/weather-tiles/precipitation_new/{z}/{x}/{y}.png', {
+        opacity: 0.65,
+        zIndex: 401,
+        maxNativeZoom: 12,
+        maxZoom: 21,
+        attribution: 'Weather Tiles &copy; OpenWeatherMap'
+      });
+      const owmClouds = L.tileLayer('/api/weather-tiles/clouds_new/{z}/{x}/{y}.png', {
+        opacity: 0.45,
+        zIndex: 399,
+        maxNativeZoom: 12,
+        maxZoom: 21,
+        attribution: 'Clouds &copy; OpenWeatherMap'
+      });
+      const owmWind = L.tileLayer('/api/weather-tiles/wind_new/{z}/{x}/{y}.png', {
+        opacity: 0.5,
+        zIndex: 398,
+        maxNativeZoom: 12,
+        maxZoom: 21,
+        attribution: 'Wind &copy; OpenWeatherMap'
+      });
+      layerControl.addOverlay(owmPrecip, 'Precipitation Layer (OWM)');
+      layerControl.addOverlay(owmClouds, 'Cloud Cover Layer (OWM)');
+      layerControl.addOverlay(owmWind, 'Wind Velocity Layer (OWM)');
+      if (!primaryRadar) {
+        primaryRadar = owmPrecip;
+        if (autoAddRadar) primaryRadar.addTo(map);
+      }
+    }
+
+    if (onRadarReady) onRadarReady(info, primaryRadar);
+    return primaryRadar;
+  } catch (err) {
+    console.warn('Live radar overlay notice:', err);
+    return null;
+  }
+}
+
+function getMapByKey(mapKey) {
+  if (mapKey === 'dashboard') return appState.dashboardMap;
+  if (mapKey === 'interactive') return appState.interactiveMap;
+  if (mapKey === 'route') return appState.routeMap;
+  return null;
+}
+
+window.toggleMapFullscreen = function(containerId, mapKey) {
+  const el = document.getElementById(containerId);
+  if (!el) return;
+  const isNowFull = el.classList.toggle('map-fullscreen-active');
+  document.body.style.overflow = isNowFull ? 'hidden' : '';
+
+  const btn = document.getElementById('btn-full-map');
+  if (btn && containerId === 'map-container') {
+    btn.innerHTML = isNowFull
+      ? '<i class="fa-solid fa-compress"></i> Exit Full Map'
+      : '<i class="fa-solid fa-maximize"></i> Full Map';
+  }
+
+  const map = getMapByKey(mapKey);
+  if (map) {
+    setTimeout(() => map.invalidateSize(), 120);
+    setTimeout(() => map.invalidateSize(), 320);
+  }
+};
+
+window.fitMapIndia = function(mapKey = 'interactive') {
+  const map = getMapByKey(mapKey) || appState.interactiveMap;
+  if (map) map.flyTo([21.5, 79.0], 5, { duration: 0.9 });
+};
+
+window.fitMapWorld = function(mapKey = 'interactive') {
+  const map = getMapByKey(mapKey) || appState.interactiveMap;
+  if (map) map.flyTo([20.0, 15.0], 2.5, { duration: 0.9 });
+};
+
+function attachFullZoomControls(map, containerId, mapKey) {
+  if (!map || typeof L === 'undefined') return;
+
+  let zoomBadgeEl = null;
+  const ToolbarControl = L.Control.extend({
+    options: { position: 'topleft' },
+    onAdd: function() {
+      const wrap = L.DomUtil.create('div', 'leaflet-custom-toolbar');
+      L.DomEvent.disableClickPropagation(wrap);
+
+      const fullBtn = L.DomUtil.create('button', 'leaflet-custom-btn', wrap);
+      fullBtn.type = 'button';
+      fullBtn.title = 'Toggle Full Map (Esc to exit)';
+      fullBtn.innerHTML = '<i class="fa-solid fa-maximize"></i> Full Map';
+      fullBtn.onclick = () => {
+        window.toggleMapFullscreen(containerId, mapKey);
+        const container = document.getElementById(containerId);
+        const isFull = container && container.classList.contains('map-fullscreen-active');
+        fullBtn.innerHTML = isFull
+          ? '<i class="fa-solid fa-compress"></i> Exit Full'
+          : '<i class="fa-solid fa-maximize"></i> Full Map';
+      };
+
+      const indiaBtn = L.DomUtil.create('button', 'leaflet-custom-btn', wrap);
+      indiaBtn.type = 'button';
+      indiaBtn.title = 'Fit Full India';
+      indiaBtn.innerHTML = '<i class="fa-solid fa-expand"></i> India';
+      indiaBtn.onclick = () => window.fitMapIndia(mapKey);
+
+      const worldBtn = L.DomUtil.create('button', 'leaflet-custom-btn', wrap);
+      worldBtn.type = 'button';
+      worldBtn.title = 'Full World View';
+      worldBtn.innerHTML = '<i class="fa-solid fa-globe"></i> World';
+      worldBtn.onclick = () => window.fitMapWorld(mapKey);
+
+      zoomBadgeEl = L.DomUtil.create('div', 'leaflet-zoom-badge', wrap);
+      zoomBadgeEl.textContent = `Zoom: ${map.getZoom().toFixed(1)} / 21`;
+
+      return wrap;
+    }
+  });
+
+  map.addControl(new ToolbarControl());
+
+  const updateZoomReadout = () => {
+    const zText = `Zoom: ${map.getZoom().toFixed(1)} / 21`;
+    if (zoomBadgeEl) zoomBadgeEl.textContent = zText;
+    if (mapKey === 'interactive') {
+      setText('map-zoom-label', zText);
+    }
+  };
+  map.on('zoom zoomend', updateZoomReadout);
+  updateZoomReadout();
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    const active = document.querySelector('.map-fullscreen-active');
+    if (active) {
+      active.classList.remove('map-fullscreen-active');
+      document.body.style.overflow = '';
+      const btn = document.getElementById('btn-full-map');
+      if (btn) btn.innerHTML = '<i class="fa-solid fa-maximize"></i> Full Map';
+      ['dashboardMap', 'interactiveMap', 'routeMap'].forEach(k => {
+        if (appState[k]) setTimeout(() => appState[k].invalidateSize(), 120);
+      });
+    }
+  }
+});
+
 document.addEventListener('DOMContentLoaded', async () => {
   fixLeafletIcons();
 
-  // Load server config (e.g. optional CARTO API key if set in .env)
   try {
     const cfgRes = await fetch('/api/config');
     if (cfgRes.ok) {
       const cfg = await cfgRes.json();
-      if (cfg && cfg.carto_api_key) {
-        window.CARTO_API_KEY = cfg.carto_api_key;
-      }
+      if (cfg && cfg.carto_api_key) window.CARTO_API_KEY = cfg.carto_api_key;
     }
-  } catch (e) {
-    // Graceful fallback to watermark-free dark mode
-  }
-  
-  // 1. Check if on Main Dashboard page
-  if (document.getElementById('map')) {
-    initDashboard();
-  }
-  
-  // 2. Check if on Interactive Map page (/map)
-  if (document.getElementById('map-container')) {
-    initInteractiveMapPage();
-  }
-  
-  // 3. Check if on Route Finder page (/route)
-  if (document.getElementById('route-map-container')) {
-    initRouteMapPage();
-  }
+  } catch (e) {}
 
-  // 4. Check if on Flood Simulator page (/flood)
-  if (document.getElementById('flood-sim-form')) {
-    initFloodSimPage();
-  }
-
-  // 5. Check if on History page (/history)
-  if (document.getElementById('trendChart') || document.getElementById('historyTableBody')) {
+  if (document.getElementById('map')) initDashboard();
+  if (document.getElementById('map-container')) initInteractiveMapPage();
+  if (document.getElementById('route-map-container')) initRouteMapPage();
+  if (document.getElementById('flood-sim-form')) initFloodSimPage();
+  if (document.getElementById('trendChart') || document.getElementById('history-table-body') || document.getElementById('historyTableBody')) {
     initHistoryPage();
   }
 });
 
 /* ==========================================================================
-   1. DASHBOARD PAGE LOGIC (Home / Dashboard)
+   1. DASHBOARD PAGE LOGIC (Home / Dashboard + Real-Time SSE Stream)
    ========================================================================== */
 function initDashboard() {
   setupDashboardEventListeners();
   initDashboardMap();
-  startAutoRefreshTimer();
-  fetchWeatherData({ city: appState.city });
+  startFallbackTimer();
+  fetchWeatherData({ city: appState.city, saveHistory: true }).then(() => {
+    connectLiveTelemetryStream({ city: appState.city, lat: appState.lat, lon: appState.lon });
+  });
 }
 
 function setupDashboardEventListeners() {
@@ -211,49 +411,135 @@ function setupDashboardEventListeners() {
       e.preventDefault();
       const input = document.getElementById('searchInput');
       if (input && input.value.trim()) {
-        fetchWeatherData({ city: input.value.trim() });
+        const query = input.value.trim();
+        fetchWeatherData({ city: query, saveHistory: true, fresh: true }).then(() => {
+          if (appState.streamActive) {
+            connectLiveTelemetryStream({ city: appState.city, lat: appState.lat, lon: appState.lon });
+          }
+        });
       }
     });
   }
 
   const geoBtn = document.getElementById('geoBtn');
-  if (geoBtn) {
-    geoBtn.addEventListener('click', handleBrowserGeolocation);
-  }
+  if (geoBtn) geoBtn.addEventListener('click', handleBrowserGeolocation);
 
   const refreshBtn = document.getElementById('refreshBtn');
   if (refreshBtn) {
     refreshBtn.addEventListener('click', () => {
       appState.secondsRemaining = appState.autoRefreshIntervalSeconds;
-      fetchWeatherData({ city: appState.city, lat: appState.lat, lon: appState.lon });
+      fetchWeatherData({ city: appState.city, lat: appState.lat, lon: appState.lon, saveHistory: true, fresh: true });
+    });
+  }
+
+  const streamBtn = document.getElementById('streamToggleBtn');
+  if (streamBtn) {
+    streamBtn.addEventListener('click', () => {
+      appState.streamActive = !appState.streamActive;
+      if (appState.streamActive) {
+        connectLiveTelemetryStream({ city: appState.city, lat: appState.lat, lon: appState.lon });
+      } else {
+        disconnectLiveTelemetryStream();
+        updateStreamIndicator(false, 'PAUSED');
+      }
     });
   }
 
   const alertClose = document.getElementById('alertClose');
-  if (alertClose) {
-    alertClose.addEventListener('click', hideAlert);
+  if (alertClose) alertClose.addEventListener('click', hideAlert);
+}
+
+function updateStreamIndicator(active, labelText = null) {
+  const btn = document.getElementById('streamToggleBtn');
+  const txt = document.getElementById('liveStreamText');
+  if (btn) {
+    btn.className = active ? 'live-pill' : 'live-pill paused';
   }
+  if (txt) {
+    txt.textContent = labelText || (active ? `LIVE STREAM (${appState.streamIntervalSeconds}s)` : 'STREAM PAUSED');
+  }
+}
+
+function disconnectLiveTelemetryStream() {
+  if (appState.eventSource) {
+    appState.eventSource.close();
+    appState.eventSource = null;
+  }
+}
+
+function connectLiveTelemetryStream(params = {}) {
+  disconnectLiveTelemetryStream();
+  if (!appState.streamActive || typeof EventSource === 'undefined') return;
+
+  const qs = new URLSearchParams();
+  if (params.city) qs.set('city', params.city);
+  if (params.lat !== undefined && params.lat !== null) qs.set('lat', params.lat);
+  if (params.lon !== undefined && params.lon !== null) qs.set('lon', params.lon);
+  qs.set('interval', String(appState.streamIntervalSeconds));
+
+  const es = new EventSource(`/api/stream?${qs.toString()}`);
+  appState.eventSource = es;
+
+  es.addEventListener('telemetry', (event) => {
+    try {
+      const frame = JSON.parse(event.data);
+      if (frame && frame.weather && frame.prediction) {
+        appState.currentWeather = frame.weather;
+        appState.prediction = frame.prediction;
+        appState.city = frame.weather.city;
+        appState.lat = frame.weather.latitude || frame.weather.lat;
+        appState.lon = frame.weather.longitude || frame.weather.lon;
+        appState.secondsRemaining = appState.autoRefreshIntervalSeconds;
+
+        updateWeatherUI(frame.weather);
+        updateFloodUI(frame.prediction);
+        updateDashboardMap(frame.weather, frame.prediction);
+        updateStreamIndicator(true, `LIVE #${frame.sequence} (${appState.streamIntervalSeconds}s)`);
+
+        const timerEl = document.getElementById('autoRefreshTimer');
+        if (timerEl) {
+          timerEl.textContent = `Last tick: ${frame.weather.last_updated || 'Just now'}`;
+        }
+      }
+    } catch (err) {
+      console.warn('SSE frame parse warning:', err);
+    }
+  });
+
+  es.onerror = () => {
+    updateStreamIndicator(false, 'RECONNECTING...');
+  };
 }
 
 function initDashboardMap() {
   const container = document.getElementById('map');
   if (!container || typeof L === 'undefined') return;
 
-  if (appState.dashboardMap) {
-    appState.dashboardMap.remove();
-  }
+  if (appState.dashboardMap) appState.dashboardMap.remove();
 
+  const layers = createRealMapLayers();
   appState.dashboardMap = L.map('map', {
+    ...FULL_ZOOM_MAP_OPTIONS,
     center: [appState.lat, appState.lon],
     zoom: 11,
-    zoomControl: true
+    layers: [layers.street]
   });
 
-  createDarkTileLayer().addTo(appState.dashboardMap);
+  const layerControl = L.control.layers(layers.baseMaps, {}, { position: 'topright' }).addTo(appState.dashboardMap);
+  L.control.scale({ imperial: false, position: 'bottomleft' }).addTo(appState.dashboardMap);
+  attachFullZoomControls(appState.dashboardMap, 'map', 'dashboard');
+  attachLiveRadarOverlays(appState.dashboardMap, layerControl, true);
 
   appState.userMarker = L.marker([appState.lat, appState.lon]).addTo(appState.dashboardMap);
 
-  // Resize fix after layout render
+  appState.dashboardMap.on('click', (e) => {
+    fetchWeatherData({ lat: e.latlng.lat, lon: e.latlng.lng, saveHistory: true, fresh: true }).then(() => {
+      if (appState.streamActive) {
+        connectLiveTelemetryStream({ city: appState.city, lat: appState.lat, lon: appState.lon });
+      }
+    });
+  });
+
   setTimeout(() => {
     if (appState.dashboardMap) appState.dashboardMap.invalidateSize();
   }, 250);
@@ -262,31 +548,34 @@ function initDashboardMap() {
 function updateDashboardMap(weather, prediction) {
   if (!appState.dashboardMap) return;
 
-  const lat = weather.latitude || weather.lat || appState.lat;
-  const lon = weather.longitude || weather.lon || appState.lon;
+  const lat = Number(weather.latitude || weather.lat || appState.lat);
+  const lon = Number(weather.longitude || weather.lon || appState.lon);
 
-  appState.dashboardMap.setView([lat, lon], 12);
+  const prev = appState.userMarker ? appState.userMarker.getLatLng() : null;
+  const moved = !prev || Math.abs(prev.lat - lat) > 0.001 || Math.abs(prev.lng - lon) > 0.001;
+  if (moved) {
+    appState.dashboardMap.setView([lat, lon], 12);
+  }
 
   if (appState.userMarker) {
     appState.userMarker.setLatLng([lat, lon]);
-    const windRow = (weather.wind_speed !== undefined && weather.wind_speed !== null) 
-      ? `<p style="margin:0 0 2px 0; font-size: 12px;"><b>Wind:</b> ${weather.wind_speed} km/h</p>` 
+    const windRow = (weather.wind_speed !== undefined && weather.wind_speed !== null)
+      ? `<p style="margin:0 0 2px 0; font-size: 12px;"><b>Wind:</b> ${weather.wind_speed} km/h</p>`
       : '';
-    appState.userMarker.bindPopup(`
-      <div style="font-family: sans-serif; color: #0f172a; padding: 4px;">
-        <h4 style="margin:0 0 4px 0; color: #0284c7; font-size: 14px;">${weather.city}</h4>
-        <p style="margin:0 0 2px 0; font-size: 12px;"><b>Temp:</b> ${weather.temperature}°C (${weather.weather_description || weather.condition || 'Clear'})</p>
-        <p style="margin:0 0 2px 0; font-size: 12px;"><b>Rainfall:</b> ${weather.rainfall} mm</p>
+    const popupHtml = `
+      <div style="font-family: sans-serif; color: #f8fafc; padding: 4px;">
+        <h4 style="margin:0 0 4px 0; color: #38bdf8; font-size: 14px;">${weather.city}</h4>
+        <p style="margin:0 0 2px 0; font-size: 12px;"><b>Temp:</b> ${weather.temperature}°C (${weather.weather_description || weather.weather_condition || 'Clear'})</p>
+        <p style="margin:0 0 2px 0; font-size: 12px;"><b>Rainfall:</b> ${weather.rainfall} mm | <b>River:</b> ${weather.river_level ?? '--'} m</p>
         ${windRow}
-        <p style="margin:0; font-size: 12px;"><b>Flood Risk:</b> <span style="color:${prediction ? prediction.color : '#10b981'}; font-weight: bold;">${prediction ? prediction.risk_level : 'Low Risk'}</span></p>
+        <p style="margin:0; font-size: 12px;"><b>Flood Risk:</b> <span style="color:${prediction ? prediction.color : '#10b981'}; font-weight: bold;">${prediction ? prediction.risk_level : 'Low Risk'} (${prediction ? prediction.probability : '--'}%)</span></p>
       </div>
-    `).openPopup();
+    `;
+    appState.userMarker.bindPopup(popupHtml);
+    if (moved) appState.userMarker.openPopup();
   }
 
-  // Draw Flood Risk Pulse Circle
-  if (appState.floodCircle) {
-    appState.dashboardMap.removeLayer(appState.floodCircle);
-  }
+  if (appState.floodCircle) appState.dashboardMap.removeLayer(appState.floodCircle);
 
   const pred = prediction || appState.prediction;
   const circleColor = pred ? (pred.color || '#06b6d4') : '#06b6d4';
@@ -307,96 +596,140 @@ function initInteractiveMapPage() {
   const container = document.getElementById('map-container');
   if (!container || typeof L === 'undefined') return;
 
-  if (appState.interactiveMap) {
-    appState.interactiveMap.remove();
-  }
+  if (appState.interactiveMap) appState.interactiveMap.remove();
 
-  // Base map centered on India (Mumbai by default)
-  const initialCity = "Mumbai";
+  const initialCity = 'Mumbai';
   const initialCoord = INDIA_CITIES[initialCity] || { lat: 19.0760, lon: 72.8777 };
 
-  // Watermark-free default Dark Mode tile layer
-  const darkOsmTiles = createDarkTileLayer();
-
-  const streetTiles = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-    maxZoom: 19
-  });
-
-  const satTiles = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
-    attribution: '&copy; Esri &mdash; Earthstar Geographics',
-    maxZoom: 18
-  });
-
-  const esriDarkBase = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
-    attribution: '&copy; Esri &mdash; Esri, DeLorme, NAVTEQ',
-    maxZoom: 16
-  });
-  const esriDarkRef = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {
-    attribution: '',
-    maxZoom: 16
-  });
-  const esriDarkTiles = L.layerGroup([esriDarkBase, esriDarkRef]);
+  const layers = createRealMapLayers();
+  appState.interactiveBaseLayers = layers;
+  appState.interactiveCurrentBase = layers.street;
 
   appState.interactiveMap = L.map('map-container', {
+    ...FULL_ZOOM_MAP_OPTIONS,
     center: [initialCoord.lat, initialCoord.lon],
-    zoom: 7,
-    layers: [darkOsmTiles],
-    zoomControl: true
+    zoom: 6,
+    layers: [layers.street]
   });
 
-  // Layer Switcher Control
-  const baseMaps = {
-    "Dark Mode (Clean OSM)": darkOsmTiles,
-    "ArcGIS Dark Gray": esriDarkTiles,
-    "Street Map": streetTiles,
-    "Satellite View": satTiles
-  };
+  const layerControl = L.control.layers(layers.baseMaps, {}, { position: 'topright' }).addTo(appState.interactiveMap);
+  L.control.scale({ imperial: false, position: 'bottomleft' }).addTo(appState.interactiveMap);
+  attachFullZoomControls(appState.interactiveMap, 'map-container', 'interactive');
 
-  const cartoApiKey = (window.CARTO_API_KEY || localStorage.getItem('CARTO_API_KEY') || '').trim();
-  if (cartoApiKey) {
-    baseMaps["CARTO Dark Matter"] = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png?key=' + encodeURIComponent(cartoApiKey), {
-      attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
-      subdomains: 'abcd',
-      maxZoom: 20
-    });
-  }
+  appState.interactiveHotspotsLayer = L.layerGroup().addTo(appState.interactiveMap);
+  layerControl.addOverlay(appState.interactiveHotspotsLayer, 'Live Regional Risk Stations');
 
-  L.control.layers(baseMaps, null, { position: 'topright' }).addTo(appState.interactiveMap);
+  // Auto-refresh regional live stations every 30 seconds
+  if (appState.mapRefreshTimer) clearInterval(appState.mapRefreshTimer);
+  appState.mapRefreshTimer = setInterval(() => {
+    plotDistrictWatchMarkers();
+  }, 30000);
 
-  // Plot Regional Watch Markers across India
+  attachLiveRadarOverlays(appState.interactiveMap, layerControl, appState.interactiveRadarEnabled, (info, radarLayer) => {
+    appState.interactiveRadarLayer = radarLayer;
+    const statusEl = document.getElementById('map-radar-status');
+    if (statusEl) {
+      if (info.radar_time) {
+        const dt = new Date(info.radar_time * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        statusEl.innerHTML = `<i class="fa-solid fa-satellite-dish" style="color: #10b981;"></i> Live Radar Synced (${dt})`;
+      } else if (info.owm_tiles_enabled) {
+        statusEl.innerHTML = `<i class="fa-solid fa-satellite-dish" style="color: #10b981;"></i> OWM Precipitation Radar Active`;
+      } else {
+        statusEl.innerHTML = `<i class="fa-solid fa-map" style="color: #38bdf8;"></i> Basemaps Ready`;
+      }
+    }
+  });
+
   plotDistrictWatchMarkers();
 
-  // Handle map clicks to inspect any point on map
   appState.interactiveMap.on('click', (e) => {
     inspectMapLocation(e.latlng.lat, e.latlng.lng);
   });
 
-  // Initial fetch for Mumbai
   jumpMapCity(initialCity);
 
-  // Resize fix after CSS layout renders
   setTimeout(() => {
-    if (appState.interactiveMap) {
-      appState.interactiveMap.invalidateSize();
-    }
+    if (appState.interactiveMap) appState.interactiveMap.invalidateSize();
   }, 250);
 }
 
-// Plot Preset District Watch Hotspots on Interactive Map
-function plotDistrictWatchMarkers() {
-  if (!appState.interactiveMap) return;
+window.switchInteractiveBaseLayer = function(mode) {
+  if (!appState.interactiveMap || !appState.interactiveBaseLayers) return;
+  const target = appState.interactiveBaseLayers[mode];
+  if (!target) return;
+
+  if (appState.interactiveCurrentBase) {
+    appState.interactiveMap.removeLayer(appState.interactiveCurrentBase);
+  }
+  target.addTo(appState.interactiveMap);
+  appState.interactiveCurrentBase = target;
+
+  ['street', 'satellite', 'terrain', 'dark'].forEach(key => {
+    const btn = document.getElementById(`btn-layer-${key}`);
+    if (btn) btn.className = key === mode ? 'btn-primary' : 'btn-secondary';
+  });
+};
+
+window.toggleInteractiveRadar = function() {
+  appState.interactiveRadarEnabled = !appState.interactiveRadarEnabled;
+  const btn = document.getElementById('btn-toggle-radar');
+  if (appState.interactiveRadarLayer && appState.interactiveMap) {
+    if (appState.interactiveRadarEnabled) appState.interactiveRadarLayer.addTo(appState.interactiveMap);
+    else appState.interactiveMap.removeLayer(appState.interactiveRadarLayer);
+  }
+  if (btn) {
+    btn.innerHTML = `<i class="fa-solid fa-cloud-rain"></i> Live Rain Radar: ${appState.interactiveRadarEnabled ? 'ON' : 'OFF'}`;
+    btn.style.borderColor = appState.interactiveRadarEnabled ? 'rgba(6, 182, 212, 0.5)' : 'var(--border-color)';
+    btn.style.color = appState.interactiveRadarEnabled ? '#38bdf8' : 'var(--text-muted)';
+  }
+};
+
+async function plotDistrictWatchMarkers() {
+  if (!appState.interactiveMap || !appState.interactiveHotspotsLayer) return;
+  appState.interactiveHotspotsLayer.clearLayers();
+
+  try {
+    const res = await fetch('/api/map/hotspots');
+    const data = await res.json();
+    if (data.status === 'success' && Array.isArray(data.hotspots)) {
+      data.hotspots.forEach((h) => {
+        const fill = h.color || '#06b6d4';
+        const marker = L.circleMarker([h.lat, h.lon], {
+          radius: 8,
+          fillColor: fill,
+          color: '#ffffff',
+          weight: 2,
+          opacity: 0.95,
+          fillOpacity: 0.88
+        }).addTo(appState.interactiveHotspotsLayer);
+
+        marker.bindTooltip(
+          `<b>${h.name}</b>${h.state ? ' (' + h.state + ')' : ''}<br>` +
+          `Temp: ${h.temperature}°C | Rain: ${h.rainfall} mm<br>` +
+          `Flood Risk: <b style="color:${fill};">${h.risk_level} (${h.probability}%)</b>`,
+          { direction: 'top', offset: [0, -6] }
+        );
+
+        marker.on('click', (e) => {
+          L.DomEvent.stopPropagation(e);
+          jumpMapCity(h.name);
+        });
+      });
+      return;
+    }
+  } catch (err) {
+    console.warn('Hotspots API fallback:', err);
+  }
 
   const keyCities = [
-    "Mumbai", "Delhi", "Kolkata", "Chennai", "Bengaluru", "Guwahati",
-    "Patna", "Wayanad", "Pune", "Hyderabad", "Jaipur", "Kochi",
-    "Ahmedabad", "Lucknow", "Srinagar", "Coimbatore", "Varanasi", "Bhubaneswar"
+    'Mumbai', 'Delhi', 'Kolkata', 'Chennai', 'Bengaluru', 'Guwahati',
+    'Patna', 'Wayanad', 'Pune', 'Hyderabad', 'Jaipur', 'Kochi',
+    'Ahmedabad', 'Lucknow', 'Srinagar', 'Coimbatore', 'Varanasi', 'Bhubaneswar'
   ];
 
   keyCities.forEach((city) => {
     const data = INDIA_CITIES[city];
     if (!data) return;
-
     const marker = L.circleMarker([data.lat, data.lon], {
       radius: 7,
       fillColor: '#06b6d4',
@@ -404,9 +737,9 @@ function plotDistrictWatchMarkers() {
       weight: 1.5,
       opacity: 0.9,
       fillOpacity: 0.8
-    }).addTo(appState.interactiveMap);
+    }).addTo(appState.interactiveHotspotsLayer);
 
-    marker.bindTooltip(`<b>${city}</b> (${data.state})<br><span style="font-size:11px;color:#94a3b8;">Click to load live ML forecast</span>`, {
+    marker.bindTooltip(`<b>${city}</b> (${data.state})<br><span style="font-size:11px;color:#94a3b8;">Click for live ML forecast</span>`, {
       direction: 'top',
       offset: [0, -6]
     });
@@ -418,7 +751,6 @@ function plotDistrictWatchMarkers() {
   });
 }
 
-// Jump to Selected City from Presets or Dropdown
 window.jumpMapCity = function(cityName) {
   if (!cityName) return;
   const input = document.getElementById('map-city-input');
@@ -432,12 +764,10 @@ window.jumpMapCity = function(cityName) {
   locateMapCity(cityName);
 };
 
-// Search / Center City on Map
 window.locateMapCity = async function(customCity) {
   const cityInput = customCity || (document.getElementById('map-city-input') ? document.getElementById('map-city-input').value.trim() : 'Mumbai');
   if (!cityInput) return;
 
-  // Check preset lookup first
   let preset = INDIA_CITIES[cityInput];
   if (!preset) {
     const matchKey = Object.keys(INDIA_CITIES).find(k => k.toLowerCase() === cityInput.toLowerCase());
@@ -449,40 +779,21 @@ window.locateMapCity = async function(customCity) {
     if (preset) {
       url = `/api/location?lat=${preset.lat}&lon=${preset.lon}&city=${encodeURIComponent(cityInput)}`;
     }
-
     const res = await fetch(url);
     const data = await res.json();
-
     if (data.status === 'success') {
       const lat = data.latitude || (preset ? preset.lat : 19.0760);
       const lon = data.longitude || (preset ? preset.lon : 72.8777);
-
       renderInteractiveLocation(data, lat, lon);
-    } else {
-      // Fallback to preset if API has an error
-      if (preset) {
-        renderInteractiveLocation({
-          city: cityInput,
-          latitude: preset.lat,
-          longitude: preset.lon,
-          temperature: 28.5,
-          rainfall: 2.0,
-          weather_condition: 'Partly Cloudy',
-          risk_level: 'Low Risk',
-          probability: 18.5,
-          color: '#06b6d4'
-        }, preset.lat, preset.lon);
-      }
     }
   } catch (err) {
-    console.error("Map locate error:", err);
+    console.error('Map locate error:', err);
   }
 };
 
-// User GPS Location on Map
 window.locateUserGPS = function() {
   if (!navigator.geolocation) {
-    alert("Geolocation is not supported by your browser.");
+    alert('Geolocation is not supported by your browser.');
     return;
   }
 
@@ -492,137 +803,106 @@ window.locateUserGPS = function() {
 
   navigator.geolocation.getCurrentPosition(
     async (pos) => {
-      const lat = pos.coords.latitude;
-      const lon = pos.coords.longitude;
-      await inspectMapLocation(lat, lon);
+      await inspectMapLocation(pos.coords.latitude, pos.coords.longitude);
       if (btn) btn.innerHTML = origText;
     },
     (err) => {
-      alert("Unable to retrieve GPS coordinates: " + err.message);
+      alert('Unable to retrieve GPS coordinates: ' + err.message);
       if (btn) btn.innerHTML = origText;
     },
     { timeout: 10000, enableHighAccuracy: true }
   );
 };
 
-// Inspect any Lat/Lon coordinate clicked on map
 async function inspectMapLocation(lat, lon) {
   try {
     const res = await fetch(`/api/location?lat=${lat}&lon=${lon}`);
     const data = await res.json();
-
     if (data.status === 'success') {
       renderInteractiveLocation(data, lat, lon);
-    } else {
-      renderInteractiveLocation({
-        city: `Location (${lat.toFixed(3)}, ${lon.toFixed(3)})`,
-        latitude: lat,
-        longitude: lon,
-        temperature: 28.0,
-        rainfall: 0.0,
-        weather_condition: 'Clear',
-        risk_level: 'Low Risk',
-        probability: 15.0,
-        color: '#10b981'
-      }, lat, lon);
     }
   } catch (e) {
-    console.error("Inspection error:", e);
+    console.error('Inspection error:', e);
   }
 }
 
-// Render Marker, Pulse Circle and Update Information Sidebar on /map
 function renderInteractiveLocation(data, lat, lon) {
   if (!appState.interactiveMap) return;
 
-  // Fly smoothly to location
-  appState.interactiveMap.flyTo([lat, lon], 12, { duration: 1.2 });
+  appState.interactiveMap.flyTo([lat, lon], 11, { duration: 1.0 });
 
-  // Update or create active pin marker
-  if (appState.interactiveMarker) {
-    appState.interactiveMarker.setLatLng([lat, lon]);
-  } else {
-    appState.interactiveMarker = L.marker([lat, lon]).addTo(appState.interactiveMap);
-  }
+  if (appState.interactiveMarker) appState.interactiveMarker.setLatLng([lat, lon]);
+  else appState.interactiveMarker = L.marker([lat, lon]).addTo(appState.interactiveMap);
 
   const riskColor = data.color || (data.probability > 50 ? '#ef4444' : '#10b981');
 
   appState.interactiveMarker.bindPopup(`
-    <div style="font-family: sans-serif; color: #0f172a; padding: 4px; min-width: 170px;">
-      <h3 style="margin: 0 0 4px 0; color: #0284c7; font-size: 15px;">${data.city || data.location || 'Location'}</h3>
+    <div style="font-family: sans-serif; color: #f8fafc; padding: 4px; min-width: 185px;">
+      <h3 style="margin: 0 0 4px 0; color: #38bdf8; font-size: 15px;">${data.city || data.location || 'Location'}</h3>
+      <div style="font-size: 11px; color: #94a3b8; margin-bottom: 4px;">${data.data_source || 'Live Telemetry'}</div>
       <div style="font-size: 12px; margin-bottom: 3px;"><b>Coordinates:</b> ${lat.toFixed(4)}, ${lon.toFixed(4)}</div>
       <div style="font-size: 12px; margin-bottom: 3px;"><b>Temperature:</b> ${data.temperature}°C</div>
       <div style="font-size: 12px; margin-bottom: 3px;"><b>24h Rainfall:</b> ${data.rainfall} mm</div>
-      ${(data.wind_speed !== undefined && data.wind_speed !== null) ? `<div style="font-size: 12px; margin-bottom: 3px;"><b>Wind:</b> ${data.wind_speed} km/h</div>` : ''}
-      <div style="font-size: 12px; margin-top: 5px; padding-top: 4px; border-top: 1px solid #e2e8f0;">
-        <b>Flood Risk:</b> <span style="color: ${riskColor}; font-weight: bold;">${data.risk_level || 'Low Risk'} (${data.probability || 15}%)</span>
+      <div style="font-size: 12px; margin-bottom: 3px;"><b>River Level:</b> ${data.river_level ?? '--'} m</div>
+      <div style="font-size: 12px; margin-top: 5px; padding-top: 4px; border-top: 1px solid rgba(255,255,255,0.12);">
+        <b>Flood Risk:</b> <span style="color: ${riskColor}; font-weight: bold;">${data.risk_level || 'Low Risk'} (${data.probability}%)</span>
       </div>
     </div>
   `).openPopup();
 
-  // Update or create hazard pulse circle
-  if (appState.interactiveCircle) {
-    appState.interactiveMap.removeLayer(appState.interactiveCircle);
-  }
+  if (appState.interactiveCircle) appState.interactiveMap.removeLayer(appState.interactiveCircle);
 
   const radius = Math.max(1800, (data.probability || 15) * 120);
   appState.interactiveCircle = L.circle([lat, lon], {
     color: riskColor,
     fillColor: riskColor,
     fillOpacity: 0.25,
-    radius: radius
+    radius
   }).addTo(appState.interactiveMap);
 
-  // Update HTML Summary Sidebar Card Info
   setText('map-info-city', data.city || data.location || 'Selected District');
-  setText('map-info-coords', `Lat: ${lat.toFixed(4)} | Lon: ${lon.toFixed(4)}`);
-  setText('map-info-cond', data.weather_condition || data.weather_description || 'Live Weather Data');
+  setText('map-info-coords', `Lat: ${lat.toFixed(4)} | Lon: ${lon.toFixed(4)} • ${data.is_live ? 'LIVE' : 'FALLBACK'}`);
+  setText('map-info-cond', data.weather_description || data.weather_condition || 'Live Weather Data');
   setText('map-info-temp', `${data.temperature} °C`);
   setText('map-info-rain', `${data.rainfall} mm`);
 
   const riskBadge = document.getElementById('map-risk-badge');
   if (riskBadge) {
-    riskBadge.textContent = `${(data.risk_level || 'LOW RISK').toUpperCase()} (${data.probability || 18.5}%)`;
-    riskBadge.className = `badge ${data.badge_class || (data.probability > 50 ? 'risk-high' : 'risk-low')}`;
+    riskBadge.textContent = `${(data.risk_level || 'LOW RISK').toUpperCase()} (${data.probability}%)`;
+    riskBadge.className = `badge ${data.badge_class || getBadgeClass(data.risk_level)}`;
   }
 
   const adviceEl = document.getElementById('map-risk-advice');
   if (adviceEl) {
-    if (data.probability >= 50) {
-      adviceEl.textContent = `ALERT: Elevated flood probability (${data.probability}%). Monitor local river levels and emergency broadcasts.`;
-      adviceEl.style.color = '#f87171';
-    } else if (data.probability >= 30) {
-      adviceEl.textContent = `MODERATE RISK: Moderate precipitation (${data.rainfall} mm). Stay vigilant in low-lying corridors.`;
-      adviceEl.style.color = '#fbbf24';
-    } else {
-      adviceEl.textContent = `Live weather parameters are safe. No immediate flood threat detected in this district.`;
-      adviceEl.style.color = 'var(--text-muted)';
-    }
+    adviceEl.textContent = data.recommendation || 'Live weather parameters within normal baseline.';
+    adviceEl.style.color = data.probability >= 60 ? '#f87171' : (data.probability >= 40 ? '#fbbf24' : 'var(--text-muted)');
   }
 }
 
 /* ==========================================================================
-   3. SAFE ROUTE FINDER PAGE LOGIC (/route)
+   3. SAFE ROUTE FINDER PAGE LOGIC (/route - Real OSRM + Real ML Waypoints)
    ========================================================================== */
 function initRouteMapPage() {
   const container = document.getElementById('route-map-container');
   if (!container || typeof L === 'undefined') return;
 
-  if (appState.routeMap) {
-    appState.routeMap.remove();
-  }
+  if (appState.routeMap) appState.routeMap.remove();
 
+  const layers = createRealMapLayers();
   appState.routeMap = L.map('route-map-container', {
-    center: [11.1271, 78.6569], // Tamil Nadu center
+    ...FULL_ZOOM_MAP_OPTIONS,
+    center: [11.1271, 78.6569],
     zoom: 7,
-    zoomControl: true
+    layers: [layers.street]
   });
 
-  createDarkTileLayer().addTo(appState.routeMap);
+  const layerControl = L.control.layers(layers.baseMaps, {}, { position: 'topright' }).addTo(appState.routeMap);
+  L.control.scale({ imperial: false, position: 'bottomleft' }).addTo(appState.routeMap);
+  attachFullZoomControls(appState.routeMap, 'route-map-container', 'route');
+  attachLiveRadarOverlays(appState.routeMap, layerControl, true);
 
   appState.routeLayerGroup = L.layerGroup().addTo(appState.routeMap);
 
-  // Evaluate default route Chennai -> Coimbatore
   evaluateTravelRoute();
 
   setTimeout(() => {
@@ -658,118 +938,145 @@ window.setPresetRoute = function(origin, dest) {
 };
 
 window.evaluateTravelRoute = async function() {
-  const originName = (document.getElementById('route-origin') ? document.getElementById('route-origin').value.trim() : 'Chennai');
-  const destName = (document.getElementById('route-dest') ? document.getElementById('route-dest').value.trim() : 'Coimbatore');
-
-  const originCoord = INDIA_CITIES[originName] || { lat: 13.0827, lon: 80.2707 };
-  const destCoord = INDIA_CITIES[destName] || { lat: 11.0168, lon: 76.9558 };
+  const originName = document.getElementById('route-origin') ? document.getElementById('route-origin').value.trim() : 'Chennai';
+  const destName = document.getElementById('route-dest') ? document.getElementById('route-dest').value.trim() : 'Coimbatore';
 
   if (!appState.routeMap || !appState.routeLayerGroup) return;
+  setText('route-status-text', 'EVALUATING LIVE ROUTE TELEMETRY & ML RISK...');
+
+  try {
+    const originPreset = INDIA_CITIES[originName];
+    const destPreset = INDIA_CITIES[destName];
+
+    const res = await fetch('/api/route', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        origin: originName,
+        destination: destName,
+        origin_lat: originPreset ? originPreset.lat : null,
+        origin_lon: originPreset ? originPreset.lon : null,
+        dest_lat: destPreset ? destPreset.lat : null,
+        dest_lon: destPreset ? destPreset.lon : null
+      })
+    });
+    const data = await res.json();
+    if (data.status === 'success') {
+      renderEvaluatedRouteOnMap(data);
+    } else {
+      setText('route-status-text', data.message || 'Route evaluation failed');
+    }
+  } catch (err) {
+    console.error('Route evaluation error:', err);
+    setText('route-status-text', 'Unable to reach route evaluation API.');
+  }
+};
+
+function renderEvaluatedRouteOnMap(data) {
   appState.routeLayerGroup.clearLayers();
+  const waypoints = data.waypoints || [];
+  const geometry = (data.geometry && data.geometry.length > 1)
+    ? data.geometry
+    : waypoints.map(w => [w.lat, w.lon]);
 
-  // Compute intermediate waypoints between origin & dest
-  const waypoints = generateRouteWaypoints(originCoord, destCoord, originName, destName);
+  const maxProb = data.max_probability ?? 15.0;
+  const lineColor = maxProb >= 60 ? '#ef4444' : (maxProb >= 40 ? '#f59e0b' : '#10b981');
 
-  // Plot route polyline
-  const latLngs = waypoints.map(w => [w.lat, w.lon]);
-  const mainPolyline = L.polyline(latLngs, {
-    color: '#10b981',
+  const mainPolyline = L.polyline(geometry, {
+    color: lineColor,
     weight: 5,
     opacity: 0.85,
-    dashArray: '2, 8',
     lineJoin: 'round'
   }).addTo(appState.routeLayerGroup);
 
-  // Solid inner line
-  L.polyline(latLngs, {
+  L.polyline(geometry, {
     color: '#38bdf8',
-    weight: 3,
-    opacity: 0.95
+    weight: 2,
+    opacity: 0.9,
+    dashArray: '4, 8'
   }).addTo(appState.routeLayerGroup);
 
-  // Start Marker
-  const startIcon = L.divIcon({
-    className: 'pulse-marker-icon',
-    html: '<div class="pulse-marker-circle" style="background:#10b981;"></div>'
-  });
-  L.marker([originCoord.lat, originCoord.lon], { icon: startIcon }).addTo(appState.routeLayerGroup)
-    .bindPopup(`<b>Start Point:</b> ${originName}`).openPopup();
+  if (waypoints.length > 0) {
+    const first = waypoints[0];
+    const last = waypoints[waypoints.length - 1];
 
-  // End Marker
-  const endIcon = L.divIcon({
-    className: 'pulse-marker-icon',
-    html: '<div class="pulse-marker-circle" style="background:#06b6d4;"></div>'
-  });
-  L.marker([destCoord.lat, destCoord.lon], { icon: endIcon }).addTo(appState.routeLayerGroup)
-    .bindPopup(`<b>Destination:</b> ${destName}`);
+    const startIcon = L.divIcon({
+      className: 'pulse-marker-icon',
+      html: '<div class="pulse-marker-circle" style="background:#10b981;"></div>'
+    });
+    L.marker([first.lat, first.lon], { icon: startIcon }).addTo(appState.routeLayerGroup)
+      .bindPopup(`<b>Start:</b> ${first.name}<br><b>Risk:</b> ${first.risk_level} (${first.probability}%)`).openPopup();
 
-  // Intermediate Waypoint Markers
-  waypoints.forEach((wp, idx) => {
-    if (idx === 0 || idx === waypoints.length - 1) return;
-    const color = wp.riskProb > 40 ? '#ef4444' : (wp.riskProb > 25 ? '#f59e0b' : '#10b981');
-    const marker = L.circleMarker([wp.lat, wp.lon], {
-      radius: 6,
-      fillColor: color,
-      color: '#fff',
-      weight: 1,
-      fillOpacity: 0.9
-    }).addTo(appState.routeLayerGroup);
+    const endIcon = L.divIcon({
+      className: 'pulse-marker-icon',
+      html: '<div class="pulse-marker-circle" style="background:#06b6d4;"></div>'
+    });
+    L.marker([last.lat, last.lon], { icon: endIcon }).addTo(appState.routeLayerGroup)
+      .bindPopup(`<b>Destination:</b> ${last.name}<br><b>Risk:</b> ${last.risk_level} (${last.probability}%)`);
 
-    marker.bindPopup(`
-      <div style="font-family:sans-serif; color:#0f172a; font-size:12px;">
-        <b>Waypoint:</b> ${wp.name}<br>
-        <b>Rainfall:</b> ${wp.rainfall} mm<br>
-        <b>Flood Risk:</b> <span style="color:${color}; font-weight:bold;">${wp.riskLevel} (${wp.riskProb}%)</span>
-      </div>
-    `);
-  });
+    waypoints.forEach((wp, idx) => {
+      if (idx === 0 || idx === waypoints.length - 1) return;
+      const color = wp.color || (wp.probability >= 60 ? '#ef4444' : (wp.probability >= 40 ? '#f59e0b' : '#10b981'));
+      const marker = L.circleMarker([wp.lat, wp.lon], {
+        radius: 7,
+        fillColor: color,
+        color: '#fff',
+        weight: 1.5,
+        fillOpacity: 0.95
+      }).addTo(appState.routeLayerGroup);
 
-  appState.routeMap.fitBounds(mainPolyline.getBounds(), { padding: [50, 50] });
-
-  // Update Route UI Cards
-  renderRouteDetails(originName, destName, waypoints);
-};
-
-function generateRouteWaypoints(start, end, startName, endName) {
-  const count = 5;
-  const points = [];
-  points.push({ name: startName, lat: start.lat, lon: start.lon, rainfall: 0.5, riskProb: 12.0, riskLevel: 'Safe' });
-
-  for (let i = 1; i < count; i++) {
-    const fraction = i / count;
-    const lat = start.lat + (end.lat - start.lat) * fraction + (Math.sin(fraction * Math.PI) * 0.15);
-    const lon = start.lon + (end.lon - start.lon) * fraction;
-    const rain = Number((Math.random() * 8.0).toFixed(1));
-    const prob = Number((12.0 + rain * 2.8).toFixed(1));
-    points.push({
-      name: `Corridor Segment ${i}`,
-      lat: lat,
-      lon: lon,
-      rainfall: rain,
-      riskProb: prob,
-      riskLevel: prob > 40 ? 'Moderate Alert' : 'Clear & Safe'
+      marker.bindPopup(`
+        <div style="font-family:sans-serif; color:#f8fafc; font-size:12px;">
+          <b>${wp.name}</b><br>
+          Temp: ${wp.temperature}°C | Rain: ${wp.rainfall} mm<br>
+          River Est: ${wp.river_level} m<br>
+          <b>ML Flood Risk:</b> <span style="color:${color}; font-weight:bold;">${wp.risk_level} (${wp.probability}%)</span>
+        </div>
+      `);
     });
   }
 
-  points.push({ name: endName, lat: end.lat, lon: end.lon, rainfall: 1.0, riskProb: 15.0, riskLevel: 'Safe' });
-  return points;
+  appState.routeMap.fitBounds(mainPolyline.getBounds(), { padding: [50, 50] });
+  renderRouteDetails(data);
 }
 
-function renderRouteDetails(origin, dest, waypoints) {
-  const maxRisk = Math.max(...waypoints.map(w => w.riskProb));
+function renderRouteDetails(data) {
+  const waypoints = data.waypoints || [];
+  const maxRisk = data.max_probability ?? 0;
+  const overall = data.overall_risk || { risk_level: 'Low Risk', color: '#10b981', badge_class: 'risk-low' };
+
   setText('route-max-prob', `${maxRisk}%`);
-  setText('rec-route-name', `National Highway (${origin} ➔ ${dest})`);
+  setText('rec-route-name', data.recommended_route || 'Primary Corridor');
+
+  const probEl = document.getElementById('route-max-prob');
+  if (probEl) probEl.style.color = overall.color;
+
+  const banner = document.getElementById('route-status-banner');
+  if (banner) banner.className = `risk-banner ${overall.badge_class || getBadgeClass(overall.risk_level)}`;
+
+  const statusText = document.getElementById('route-status-text');
+  const statusAdvice = document.getElementById('route-status-advice');
+  if (maxRisk >= 60) {
+    if (statusText) statusText.textContent = 'HIGH FLOOD HAZARD DETECTED ON ROUTE';
+    if (statusAdvice) statusAdvice.textContent = `Peak flood probability along this corridor is ${maxRisk}%. Delay non-essential travel or switch to an elevated route.`;
+  } else if (maxRisk >= 40) {
+    if (statusText) statusText.textContent = 'MODERATE WEATHER CAUTION ALONG CORRIDOR';
+    if (statusAdvice) statusAdvice.textContent = `Peak flood probability is ${maxRisk}%. Watch for waterlogging in low-lying stretches.`;
+  } else {
+    if (statusText) statusText.textContent = 'RECOMMENDED SAFEST ROUTE IS CLEAR & SAFE';
+    if (statusAdvice) statusAdvice.textContent = `All ${waypoints.length} live route checkpoints report safe weather & normal hydrological levels.`;
+  }
 
   const waypointsList = document.getElementById('route-waypoints-list');
   if (waypointsList) {
     waypointsList.innerHTML = waypoints.map(w => `
-      <div style="display: flex; justify-content: space-between; align-items: center; padding: 0.5rem 0.75rem; background: rgba(0,0,0,0.25); border-radius: var(--radius-sm); font-size: 0.82rem;">
+      <div style="display: flex; justify-content: space-between; align-items: center; padding: 0.55rem 0.75rem; background: rgba(0,0,0,0.25); border-radius: var(--radius-sm); font-size: 0.82rem;">
         <div>
           <span style="font-weight: 600; color: #fff;">${w.name}</span>
-          <div style="font-size: 0.72rem; color: var(--text-dim);">Rain: ${w.rainfall} mm</div>
+          <div style="font-size: 0.72rem; color: var(--text-dim);">Rain: ${w.rainfall} mm • Temp: ${w.temperature}°C • River: ${w.river_level} m</div>
         </div>
-        <span class="badge ${w.riskProb > 40 ? 'risk-high' : (w.riskProb > 25 ? 'risk-moderate' : 'risk-low')}" style="padding: 2px 8px; font-size: 0.7rem;">
-          ${w.riskLevel} (${w.riskProb}%)
+        <span class="badge ${getBadgeClass(w.risk_level)}" style="padding: 2px 8px; font-size: 0.7rem;">
+          ${w.risk_level} (${w.probability}%)
         </span>
       </div>
     `).join('');
@@ -777,117 +1084,201 @@ function renderRouteDetails(origin, dest, waypoints) {
 
   const comparisonContainer = document.getElementById('routes-comparison-container');
   if (comparisonContainer) {
-    comparisonContainer.innerHTML = `
-      <div class="glass-card" style="padding: 1rem; border-left: 4px solid var(--accent-emerald);">
-        <div style="display: flex; justify-content: space-between; align-items: center;">
-          <div>
-            <h4 style="color: #fff; font-size: 0.95rem;">Primary Highway (NH Route via Main Corridor)</h4>
-            <p style="font-size: 0.8rem; color: var(--text-muted); margin-top: 2px;">Estimated Travel Time: 4h 30m | Distance: ~380 km</p>
+    const routes = data.routes && data.routes.length > 0 ? data.routes : [{
+      name: data.recommended_route,
+      distance_km: data.distance_km || '--',
+      duration_min: data.duration_min || 0,
+      max_probability: maxRisk,
+      overall_risk: overall,
+      routing_source: 'GPX Track'
+    }];
+
+    comparisonContainer.innerHTML = routes.map((r, idx) => {
+      const hrs = Math.floor((r.duration_min || 0) / 60);
+      const mins = (r.duration_min || 0) % 60;
+      const eta = r.duration_min ? `${hrs}h ${mins}m` : 'N/A';
+      return `
+        <div class="glass-card" style="padding: 1rem; border-left: 4px solid ${idx === 0 ? 'var(--accent-emerald)' : 'var(--accent-cyan)'};">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap;">
+            <div>
+              <h4 style="color: #fff; font-size: 0.95rem;">${r.name}</h4>
+              <p style="font-size: 0.8rem; color: var(--text-muted); margin-top: 2px;">
+                Distance: ${r.distance_km} km | Est. Travel Time: ${eta} | Source: ${r.routing_source || 'OSRM'}
+              </p>
+            </div>
+            <span class="badge ${getBadgeClass(r.overall_risk ? r.overall_risk.risk_level : 'Low Risk')}" style="padding: 0.35rem 0.85rem;">
+              ${idx === 0 ? 'RECOMMENDED • ' : ''}MAX ${r.max_probability}%
+            </span>
           </div>
-          <span class="badge risk-low" style="padding: 0.35rem 0.85rem;">RECOMMENDED SAFEST</span>
         </div>
-      </div>
-    `;
+      `;
+    }).join('');
   }
 }
 
 window.handleGpxFileSelect = function(event) {
   const file = event.target.files[0];
   if (!file) return;
-
   const reader = new FileReader();
   reader.onload = function(e) {
-    const content = e.target.result;
     const xmlInput = document.getElementById('gpx-xml-input');
-    if (xmlInput) xmlInput.value = content;
+    if (xmlInput) xmlInput.value = e.target.result;
   };
   reader.readAsText(file);
 };
 
-window.evaluateGpxTrack = function() {
+window.evaluateGpxTrack = async function() {
   const xmlInput = document.getElementById('gpx-xml-input');
   if (!xmlInput || !xmlInput.value.trim()) {
-    alert("Please select a GPX file or paste GPX track XML content.");
+    alert('Please select a GPX file or paste GPX track XML content.');
     return;
   }
-  alert("GPX track coordinates evaluated successfully. All points snapped to road network.");
+  try {
+    setText('route-status-text', 'ANALYZING GPX COORDINATES & LIVE FLOOD RISK...');
+    const res = await fetch('/api/route/gpx', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ gpx_xml: xmlInput.value.trim() })
+    });
+    const data = await res.json();
+    if (data.status === 'success') {
+      renderEvaluatedRouteOnMap(data);
+    } else {
+      alert(data.message || 'Invalid GPX track XML.');
+    }
+  } catch (err) {
+    alert('Failed to evaluate GPX track: ' + err.message);
+  }
 };
 
 /* ==========================================================================
-   4. FLOOD SIMULATOR PAGE LOGIC (/flood)
+   4. FLOOD SIMULATOR PAGE LOGIC (/flood - Real Backend Scikit-learn ML)
    ========================================================================== */
 function initFloodSimPage() {
-  runFloodPrediction();
+  runFloodPrediction(false);
 }
 
-window.runFloodPrediction = function() {
-  const rainfall = parseFloat(document.getElementById('sim-rainfall') ? document.getElementById('sim-rainfall').value : 65);
-  const waterLevel = parseFloat(document.getElementById('sim-water-level') ? document.getElementById('sim-water-level').value : 2.2);
-  const humidity = parseFloat(document.getElementById('sim-humidity') ? document.getElementById('sim-humidity').value : 88);
-  const temp = parseFloat(document.getElementById('sim-temp') ? document.getElementById('sim-temp').value : 29.0);
-  const wind = parseFloat(document.getElementById('sim-wind') ? document.getElementById('sim-wind').value : 28);
-  const season = document.getElementById('sim-season') ? document.getElementById('sim-season').value : 'monsoon';
+window.scheduleFloodPrediction = function() {
+  if (appState.simDebounceTimer) clearTimeout(appState.simDebounceTimer);
+  appState.simDebounceTimer = setTimeout(() => {
+    runFloodPrediction(false);
+  }, 150);
+};
 
-  // Compute weighted ML formula
-  let score = (rainfall / 50.0) * 0.35 + (waterLevel / 3.0) * 0.28 + (humidity / 100.0) * 0.20 + (wind / 60.0) * 0.10 + ((35 - temp) / 30.0) * 0.07;
-  if (season === 'monsoon') score *= 1.15;
+window.loadLiveWeatherIntoSimulator = async function() {
+  const cityInput = document.getElementById('sim-live-city');
+  const city = cityInput && cityInput.value.trim() ? cityInput.value.trim() : 'Coimbatore';
+  const btn = document.getElementById('sim-load-live-btn');
+  const origHtml = btn ? btn.innerHTML : '';
+  if (btn) btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Loading...';
 
-  const prob = Math.min(99.4, Math.max(5.0, Number((score * 100.0).toFixed(1))));
-  let riskLevel = "Low Risk";
-  let badgeClass = "risk-low";
-  let color = "#10b981";
+  try {
+    const res = await fetch(`/api/weather?city=${encodeURIComponent(city)}&fresh=1`);
+    const w = await res.json();
+    if (w.status === 'success') {
+      setSliderValue('sim-city', null, w.city);
+      setSliderValue('sim-rainfall', 'val-sim-rainfall', w.rainfall, ' mm');
+      setSliderValue('sim-prev-rain', 'val-sim-prev-rain', w.previous_rainfall ?? 0, ' mm');
+      setSliderValue('sim-water-level', 'val-sim-water', w.river_level ?? 0.5, ' m');
+      setSliderValue('sim-soil', 'val-sim-soil', w.soil_moisture ?? 40, ' %');
+      setSliderValue('sim-humidity', 'val-sim-humidity', w.humidity, ' %');
+      setSliderValue('sim-pressure', 'val-sim-pressure', w.pressure, ' hPa');
+      setSliderValue('sim-temp', 'val-sim-temp', w.temperature, ' °C');
+      setSliderValue('sim-wind', 'val-sim-wind', w.wind_speed, ' km/h');
 
-  if (prob >= 75) {
-    riskLevel = "Severe Risk";
-    badgeClass = "risk-severe";
-    color = "#ef4444";
-  } else if (prob >= 50) {
-    riskLevel = "High Risk";
-    badgeClass = "risk-high";
-    color = "#f97316";
-  } else if (prob >= 30) {
-    riskLevel = "Moderate Risk";
-    badgeClass = "risk-moderate";
-    color = "#f59e0b";
-  }
-
-  setText('sim-prob-val', `${prob}%`);
-  setText('sim-risk-badge-text', riskLevel);
-
-  const badgeEl = document.getElementById('sim-risk-badge');
-  if (badgeEl) {
-    badgeEl.textContent = `${riskLevel.toUpperCase()} DETECTED`;
-    badgeEl.className = `badge ${badgeClass}`;
-  }
-
-  const gaugeCircle = document.getElementById('sim-gauge-circle');
-  if (gaugeCircle) {
-    const deg = Math.round((prob / 100.0) * 360);
-    gaugeCircle.style.background = `conic-gradient(${color} 0deg, ${color} ${deg}deg, rgba(255, 255, 255, 0.08) ${deg}deg 360deg)`;
-    gaugeCircle.style.boxShadow = `0 0 25px ${color}40`;
-  }
-
-  const factorsList = document.getElementById('sim-factors-list');
-  if (factorsList) {
-    const factors = [];
-    if (rainfall > 40) factors.push(`High precipitation volume (${rainfall} mm in 24h)`);
-    if (waterLevel > 2.0) factors.push(`Elevated water level in river/channels (${waterLevel} m)`);
-    if (humidity > 80) factors.push(`Saturated atmosphere relative humidity (${humidity}%)`);
-    if (wind > 35) factors.push(`High wind gust velocities (${wind} km/h)`);
-    if (factors.length === 0) factors.push(`Parameters are within normal meteorological operating bounds.`);
-
-    factorsList.innerHTML = factors.map(f => `<li>${f}</li>`).join('');
-  }
-
-  const adviceText = document.getElementById('sim-advice-text');
-  if (adviceText) {
-    if (prob >= 50) {
-      adviceText.textContent = `Warning: Elevated Live Flood Threat Detected! Evacuate low-lying river/coastal areas and prepare emergency kits.`;
-    } else if (prob >= 30) {
-      adviceText.textContent = `Caution: Moderate Flood Probability. Monitor drainage passages and regional rainfall updates.`;
-    } else {
-      adviceText.textContent = `Safe: Met parameters normal. No immediate flood threat detected in this simulated scenario.`;
+      const patEl = document.getElementById('sim-pattern');
+      if (patEl) {
+        const cond = (w.weather_condition || '').toLowerCase();
+        patEl.value = cond.includes('storm') ? 'stormy' : (cond.includes('rain') ? 'rainy' : (cond.includes('cloud') ? 'cloudy' : 'clear'));
+      }
+      await runFloodPrediction(false);
     }
+  } catch (err) {
+    console.error('Failed to load live weather into simulator:', err);
+  } finally {
+    if (btn) btn.innerHTML = origHtml;
+  }
+};
+
+function setSliderValue(inputId, labelId, value, suffix = '') {
+  const el = document.getElementById(inputId);
+  if (el && value !== undefined && value !== null) {
+    el.value = value;
+  }
+  if (labelId && value !== undefined && value !== null) {
+    setText(labelId, `${value}${suffix}`);
+  }
+}
+
+window.runFloodPrediction = async function(saveHistory = false) {
+  const getVal = (id, fallback) => {
+    const el = document.getElementById(id);
+    return el ? el.value : fallback;
+  };
+
+  const payload = {
+    city: getVal('sim-city', 'Simulation Location'),
+    rainfall: parseFloat(getVal('sim-rainfall', 65)),
+    previous_rainfall: parseFloat(getVal('sim-prev-rain', 42)),
+    river_level: parseFloat(getVal('sim-water-level', 2.2)),
+    soil_moisture: parseFloat(getVal('sim-soil', 76)),
+    humidity: parseFloat(getVal('sim-humidity', 88)),
+    pressure: parseFloat(getVal('sim-pressure', 1001)),
+    temperature: parseFloat(getVal('sim-temp', 29.0)),
+    wind_speed: parseFloat(getVal('sim-wind', 28)),
+    season: getVal('sim-season', 'monsoon'),
+    weather_pattern: getVal('sim-pattern', 'stormy'),
+    save_history: Boolean(saveHistory)
+  };
+
+  try {
+    const res = await fetch('/api/predict', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const pred = await res.json();
+    if (pred.status !== 'success') return;
+
+    const prob = pred.probability;
+    const riskLevel = pred.risk_level;
+    const badgeClass = pred.badge_class || getBadgeClass(riskLevel);
+    const color = pred.color || '#06b6d4';
+
+    setText('sim-prob-val', `${prob}%`);
+    setText('sim-risk-badge-text', riskLevel);
+    setText('sim-confidence-val', `${pred.confidence}%`);
+    setText('sim-model-meta', pred.model_accuracy ? `${pred.model_type} (${pred.model_accuracy}% acc)` : (pred.model_type || 'RandomForest ML'));
+
+    const badgeEl = document.getElementById('sim-risk-badge');
+    if (badgeEl) {
+      badgeEl.textContent = saveHistory ? `${riskLevel.toUpperCase()} • SAVED TO DB` : `${riskLevel.toUpperCase()} DETECTED`;
+      badgeEl.className = `badge ${badgeClass}`;
+    }
+
+    const gaugeCircle = document.getElementById('sim-gauge-circle');
+    if (gaugeCircle) {
+      const deg = Math.round((prob / 100.0) * 360);
+      gaugeCircle.style.background = `conic-gradient(${color} 0deg, ${color} ${deg}deg, rgba(255, 255, 255, 0.08) ${deg}deg 360deg)`;
+      gaugeCircle.style.boxShadow = `0 0 25px ${color}40`;
+    }
+
+    const factorsList = document.getElementById('sim-factors-list');
+    if (factorsList) {
+      const factors = [];
+      if (payload.rainfall > 35) factors.push(`Heavy precipitation volume (${payload.rainfall} mm in 24h)`);
+      if (payload.previous_rainfall > 40) factors.push(`Accumulated prior rainfall (${payload.previous_rainfall} mm)`);
+      if (payload.river_level > 1.8) factors.push(`Elevated river/channel water level (${payload.river_level} m)`);
+      if (payload.soil_moisture > 75) factors.push(`Saturated soil moisture (${payload.soil_moisture}%)`);
+      if (payload.humidity > 85) factors.push(`High relative humidity (${payload.humidity}%)`);
+      if (payload.pressure < 1005) factors.push(`Low barometric pressure (${payload.pressure} hPa)`);
+      if (factors.length === 0) factors.push(pred.reason || 'Parameters are within normal meteorological operating bounds.');
+      factorsList.innerHTML = factors.map(f => `<li>${f}</li>`).join('');
+    }
+
+    setText('sim-advice-text', pred.recommendation);
+  } catch (err) {
+    console.error('Simulator ML inference error:', err);
   }
 };
 
@@ -900,38 +1291,72 @@ function initHistoryPage() {
 
 async function fetchHistoricalAnalytics() {
   try {
-    const res = await fetch('/api/history?limit=30');
+    const res = await fetch('/api/history?limit=100');
     const data = await res.json();
     const records = data.history || [];
+    appState.historyRecords = records;
 
-    renderHistoricalTable(records);
+    renderHistoryPageTable(records);
     renderHistoricalCharts(records);
   } catch (err) {
-    console.error("History fetch error:", err);
+    console.error('History fetch error:', err);
   }
 }
 
-function renderHistoricalTable(records) {
-  const tbody = document.getElementById('historyTableBody');
-  if (!tbody) return;
+window.filterHistoryTable = function() {
+  const input = document.getElementById('history-table-filter');
+  const query = input ? input.value.trim().toLowerCase() : '';
+  const filtered = query
+    ? appState.historyRecords.filter(r => String(r.location || '').toLowerCase().includes(query))
+    : appState.historyRecords;
+  renderHistoryPageTable(filtered);
+};
 
+window.exportHistoryCsv = function() {
+  const records = appState.historyRecords || [];
   if (records.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; color: var(--text-dim); padding: 24px;">No historical prediction logs recorded yet. Run a weather query or simulation to record data.</td></tr>`;
+    alert('No historical records available to export.');
     return;
   }
+  const headers = ['id', 'timestamp', 'location', 'temperature', 'humidity', 'rainfall', 'wind_speed', 'pressure', 'weather_condition', 'risk_level', 'probability', 'confidence'];
+  const csvRows = [headers.join(',')];
+  records.forEach(r => {
+    const vals = headers.map(h => `"${String(r[h] ?? '').replace(/"/g, '""')}"`);
+    csvRows.push(vals.join(','));
+  });
+  const blob = new Blob([csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `hydroai_history_${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+};
 
-  tbody.innerHTML = records.map(r => `
-    <tr>
-      <td>${r.timestamp}</td>
-      <td><strong>${r.location}</strong></td>
-      <td>${r.temperature}°C</td>
-      <td>${r.rainfall} mm</td>
-      <td>${r.wind_speed} km/h</td>
-      <td><span class="badge ${getBadgeClass(r.risk_level)}">${r.risk_level}</span></td>
-      <td><strong>${r.probability}%</strong></td>
-      <td>${r.confidence}%</td>
-    </tr>
-  `).join('');
+function renderHistoryPageTable(records) {
+  const pageTbody = document.getElementById('history-table-body');
+  if (pageTbody) {
+    if (records.length === 0) {
+      pageTbody.innerHTML = `<tr><td colspan="9" style="text-align: center; color: var(--text-dim); padding: 24px;">No historical prediction logs recorded yet. Run a weather query or simulation to record data.</td></tr>`;
+    } else {
+      pageTbody.innerHTML = records.map(r => `
+        <tr>
+          <td>${r.timestamp}</td>
+          <td><strong>${r.location}</strong></td>
+          <td>${r.temperature}°C</td>
+          <td>${r.humidity ?? '--'}%</td>
+          <td>${r.rainfall} mm</td>
+          <td>${r.wind_speed} km/h</td>
+          <td>${r.weather_condition || 'Cloudy'}</td>
+          <td><span class="badge ${getBadgeClass(r.risk_level)}">${r.risk_level}</span></td>
+          <td><strong>${r.probability}%</strong></td>
+        </tr>
+      `).join('');
+    }
+  }
+  renderHistoryTable(records);
 }
 
 function renderHistoricalCharts(records) {
@@ -941,9 +1366,10 @@ function renderHistoricalCharts(records) {
   if (trendCtx) {
     if (appState.trendChartInstance) appState.trendChartInstance.destroy();
 
-    const sampleLabels = records.length > 0 ? records.slice(0, 10).reverse().map(r => r.location) : ['Mumbai', 'Delhi', 'Chennai', 'Kolkata', 'Bengaluru', 'Coimbatore'];
-    const rainData = records.length > 0 ? records.slice(0, 10).reverse().map(r => r.rainfall) : [12.5, 4.2, 35.0, 18.2, 2.0, 0.5];
-    const tempData = records.length > 0 ? records.slice(0, 10).reverse().map(r => r.temperature) : [29, 32, 28, 30, 24, 27];
+    const slice = records.slice(0, 12).reverse();
+    const sampleLabels = slice.length > 0 ? slice.map(r => r.location) : ['No Logs'];
+    const rainData = slice.length > 0 ? slice.map(r => r.rainfall) : [0];
+    const tempData = slice.length > 0 ? slice.map(r => r.temperature) : [0];
 
     appState.trendChartInstance = new Chart(trendCtx, {
       type: 'line',
@@ -954,9 +1380,9 @@ function renderHistoricalCharts(records) {
             label: 'Rainfall (mm)',
             data: rainData,
             borderColor: '#06b6d4',
-            backgroundColor: 'rgba(6, 182, 212, 0.1)',
+            backgroundColor: 'rgba(6, 182, 212, 0.12)',
             fill: true,
-            tension: 0.4
+            tension: 0.35
           },
           {
             label: 'Temperature (°C)',
@@ -964,16 +1390,14 @@ function renderHistoricalCharts(records) {
             borderColor: '#f59e0b',
             backgroundColor: 'transparent',
             borderDash: [5, 5],
-            tension: 0.4
+            tension: 0.35
           }
         ]
       },
       options: {
         responsive: true,
         maintainAspectRatio: false,
-        plugins: {
-          legend: { labels: { color: '#94a3b8' } }
-        },
+        plugins: { legend: { labels: { color: '#94a3b8' } } },
         scales: {
           x: { ticks: { color: '#64748b' }, grid: { color: 'rgba(255,255,255,0.05)' } },
           y: { ticks: { color: '#64748b' }, grid: { color: 'rgba(255,255,255,0.05)' } }
@@ -986,37 +1410,45 @@ function renderHistoricalCharts(records) {
   if (distCtx) {
     if (appState.riskDistChartInstance) appState.riskDistChartInstance.destroy();
 
+    const counts = { veryLow: 0, low: 0, moderate: 0, high: 0, severe: 0 };
+    records.forEach(r => {
+      const rl = String(r.risk_level || '').toLowerCase();
+      if (rl.includes('very low')) counts.veryLow++;
+      else if (rl.includes('low')) counts.low++;
+      else if (rl.includes('moderate') || rl.includes('medium')) counts.moderate++;
+      else if (rl.includes('severe')) counts.severe++;
+      else if (rl.includes('high')) counts.high++;
+      else counts.low++;
+    });
+
+    const total = records.length;
     appState.riskDistChartInstance = new Chart(distCtx, {
       type: 'doughnut',
       data: {
-        labels: ['Low Risk', 'Moderate Risk', 'High Risk'],
+        labels: ['Very Low', 'Low', 'Moderate', 'High', 'Severe'],
         datasets: [{
-          data: [65, 25, 10],
-          backgroundColor: ['#10b981', '#f59e0b', '#ef4444'],
+          data: total > 0 ? [counts.veryLow, counts.low, counts.moderate, counts.high, counts.severe] : [1, 0, 0, 0, 0],
+          backgroundColor: ['#10b981', '#06b6d4', '#f59e0b', '#f97316', '#ef4444'],
           borderWidth: 0
         }]
       },
       options: {
         responsive: true,
         maintainAspectRatio: false,
-        plugins: {
-          legend: { position: 'bottom', labels: { color: '#94a3b8' } }
-        }
+        plugins: { legend: { position: 'bottom', labels: { color: '#94a3b8' } } }
       }
     });
   }
 }
 
 window.clearHistoryRecords = async function() {
-  if (!confirm("Are you sure you want to clear all prediction history records?")) return;
+  if (!confirm('Are you sure you want to clear all prediction history records?')) return;
   try {
     const res = await fetch('/api/history', { method: 'DELETE' });
     const data = await res.json();
-    if (data.status === 'success') {
-      fetchHistoricalAnalytics();
-    }
+    if (data.status === 'success') fetchHistoricalAnalytics();
   } catch (e) {
-    console.error("Clear history error:", e);
+    console.error('Clear history error:', e);
   }
 };
 
@@ -1025,11 +1457,11 @@ window.clearHistoryRecords = async function() {
    ========================================================================== */
 function handleBrowserGeolocation() {
   if (!navigator.geolocation) {
-    showAlert("Geolocation is not supported by your browser.");
+    showAlert('Geolocation is not supported by your browser.');
     return;
   }
 
-  showAlert("Detecting current location via Browser Geolocation...", "info");
+  showAlert('Detecting current location via Browser Geolocation...', 'info');
 
   navigator.geolocation.getCurrentPosition(
     (position) => {
@@ -1038,14 +1470,18 @@ function handleBrowserGeolocation() {
       appState.lat = lat;
       appState.lon = lon;
       hideAlert();
-      fetchWeatherData({ lat, lon });
+      fetchWeatherData({ lat, lon, saveHistory: true, fresh: true }).then(() => {
+        if (appState.streamActive) {
+          connectLiveTelemetryStream({ city: appState.city, lat: appState.lat, lon: appState.lon });
+        }
+      });
     },
     (error) => {
-      let msg = "Location access denied or unavailable.";
+      let msg = 'Location access denied or unavailable.';
       if (error.code === error.PERMISSION_DENIED) {
-        msg = "Permission denied. Please allow location access in your browser.";
+        msg = 'Permission denied. Please allow location access in your browser.';
       }
-      showAlert(msg, "error");
+      showAlert(msg, 'error');
     },
     { timeout: 10000, enableHighAccuracy: true }
   );
@@ -1054,16 +1490,14 @@ function handleBrowserGeolocation() {
 async function fetchWeatherData(params = {}) {
   try {
     let url = '/api/weather?';
-    if (params.lat && params.lon) {
-      url += `lat=${params.lat}&lon=${params.lon}`;
-    } else if (params.city) {
-      url += `city=${encodeURIComponent(params.city)}`;
-    } else {
-      url += `city=Coimbatore`;
-    }
+    if (params.lat && params.lon) url += `lat=${params.lat}&lon=${params.lon}`;
+    else if (params.city) url += `city=${encodeURIComponent(params.city)}`;
+    else url += 'city=Coimbatore';
+
+    if (params.fresh) url += '&fresh=1';
 
     const response = await fetch(url);
-    if (!response.ok) throw new Error("HTTP error " + response.status);
+    if (!response.ok) throw new Error('HTTP error ' + response.status);
     const data = await response.json();
 
     if (data.status === 'success') {
@@ -1074,24 +1508,32 @@ async function fetchWeatherData(params = {}) {
 
       updateWeatherUI(data);
       fetchForecastData({ city: data.city, lat: appState.lat, lon: appState.lon });
-      triggerFloodPrediction(data);
+      await triggerFloodPrediction(data, params.saveHistory !== false);
       hideAlert();
     } else {
-      showAlert(data.message || "Unable to fetch live weather.");
+      showAlert(data.message || 'Unable to fetch live weather.');
     }
   } catch (err) {
-    showAlert("Unable to fetch live weather.");
+    showAlert('Unable to fetch live weather.');
   }
 }
 
 function updateWeatherUI(w) {
   setText('locationName', w.city || 'Location');
-  setText('coordsText', `Lat: ${w.latitude || w.lat}° | Lon: ${w.longitude || w.lon}°`);
+  setText('coordsText', `Lat: ${Number(w.latitude || w.lat).toFixed(4)}° | Lon: ${Number(w.longitude || w.lon).toFixed(4)}°`);
   setText('lastUpdated', `Updated: ${w.last_updated || 'Just now'}`);
   setText('temperatureVal', `${w.temperature}°C`);
   setText('feelsLikeVal', `Feels like ${w.feels_like || w.temperature}°C`);
   setText('weatherDesc', w.weather_description || w.description || 'Clear Sky');
-  
+
+  const srcBadge = document.getElementById('dataSourceBadge');
+  if (srcBadge) {
+    const isLive = w.is_live !== false;
+    srcBadge.innerHTML = `<i class="fas ${isLive ? 'fa-satellite-dish' : 'fa-database'}"></i> ${w.data_source || (isLive ? 'Live Telemetry' : 'Fallback')}`;
+    srcBadge.style.color = isLive ? '#34d399' : '#fbbf24';
+    srcBadge.style.borderColor = isLive ? 'rgba(16, 185, 129, 0.35)' : 'rgba(245, 158, 11, 0.35)';
+  }
+
   const iconImg = document.getElementById('weatherIconImg');
   if (iconImg) {
     const iconCode = w.weather_icon || '01d';
@@ -1105,32 +1547,31 @@ function updateWeatherUI(w) {
   setText('humidityVal2', `${w.humidity}%`);
   setText('rainfallVal', `${w.rainfall} mm`);
   setText('rainfallVal2', `${w.rainfall} mm`);
-  setText('prevRainfallVal', `Prev 24h: ${w.previous_rainfall || 0} mm`);
+  setText('prevRainfallVal', `Prev 24h: ${w.previous_rainfall ?? 0} mm`);
   setText('pressureVal', `${w.pressure} hPa`);
   setText('pressureVal2', `${w.pressure} hPa`);
   setText('windSpeedVal', `${w.wind_speed} km/h`);
   setText('windSpeedVal2', `${w.wind_speed} km/h`);
   setText('windDirVal', `Direction: ${w.wind_direction || 'N/A'}`);
-  setText('cloudVal', `${w.cloud_percentage || w.clouds || 0}%`);
+  setText('cloudVal', `${w.cloud_percentage ?? w.clouds ?? 0}%`);
   setText('visibilityVal', `${w.visibility} km`);
-  setText('uvVal', `${w.uv_index || 5}`);
+  setText('uvVal', `${w.uv_index ?? 5}`);
   setText('aqiVal', w.air_quality_index || 'Good');
   setText('sunriseVal', w.sunrise || '06:00 AM');
   setText('sunsetVal', w.sunset || '06:45 PM');
+  setText('riverLevelVal', `${w.river_level ?? 0.4} m`);
+  setText('soilMoistureVal', `${w.soil_moisture ?? 40}%`);
 }
 
 async function fetchForecastData(params = {}) {
   try {
-    let url = `/api/forecast?city=${encodeURIComponent(params.city)}&lat=${params.lat}&lon=${params.lon}`;
+    const url = `/api/forecast?city=${encodeURIComponent(params.city)}&lat=${params.lat}&lon=${params.lon}`;
     const response = await fetch(url);
     if (!response.ok) return;
-
     const data = await response.json();
-    if (data.status === 'success' && data.forecast) {
-      renderForecastCards(data.forecast);
-    }
+    if (data.status === 'success' && data.forecast) renderForecastCards(data.forecast);
   } catch (err) {
-    console.error("Forecast fetch error:", err);
+    console.error('Forecast fetch error:', err);
   }
 }
 
@@ -1152,7 +1593,7 @@ function renderForecastCards(forecast) {
   `).join('');
 }
 
-async function triggerFloodPrediction(weatherData) {
+async function triggerFloodPrediction(weatherData, saveHistory = true) {
   try {
     const payload = {
       city: weatherData.city,
@@ -1164,10 +1605,12 @@ async function triggerFloodPrediction(weatherData) {
       pressure: weatherData.pressure,
       wind_speed: weatherData.wind_speed,
       visibility: weatherData.visibility,
-      cloud_cover: weatherData.cloud_percentage || weatherData.clouds,
+      cloud_cover: weatherData.cloud_percentage ?? weatherData.clouds,
       previous_rainfall: weatherData.previous_rainfall,
       river_level: weatherData.river_level,
-      soil_moisture: weatherData.soil_moisture
+      soil_moisture: weatherData.soil_moisture,
+      weather_condition: weatherData.weather_condition,
+      save_history: saveHistory
     };
 
     const response = await fetch('/api/predict', {
@@ -1176,7 +1619,7 @@ async function triggerFloodPrediction(weatherData) {
       body: JSON.stringify(payload)
     });
 
-    if (!response.ok) throw new Error("Prediction API Error");
+    if (!response.ok) throw new Error('Prediction API Error');
 
     const data = await response.json();
     if (data.status === 'success') {
@@ -1186,7 +1629,7 @@ async function triggerFloodPrediction(weatherData) {
       fetchPredictionHistory();
     }
   } catch (err) {
-    console.warn("Prediction service notice:", err);
+    console.warn('Prediction service notice:', err);
   }
 }
 
@@ -1194,18 +1637,16 @@ function updateFloodUI(pred) {
   setText('floodStatusText', pred.flood === 'Yes' ? 'YES (FLOOD ALERT)' : 'NO (SAFE)');
   setText('probabilityPctText', `${pred.probability}%`);
   setText('confidencePctText', `${pred.confidence}%`);
-  
+  setText('modelMetaVal', pred.model_accuracy ? `${pred.model_type} (${pred.model_accuracy}%)` : (pred.model_type || 'RandomForest ML'));
+  setText('reasonText', pred.reason || '');
+
   const badgeEl = document.getElementById('riskBadge');
   if (badgeEl) {
     badgeEl.textContent = pred.risk_level;
-    badgeEl.className = `badge-risk ${pred.badge_class || 'risk-low'}`;
+    badgeEl.className = `badge-risk ${pred.badge_class || getBadgeClass(pred.risk_level)}`;
   }
 
-  const recEl = document.getElementById('aiRecommendationText');
-  if (recEl) {
-    recEl.textContent = pred.recommendation;
-  }
-
+  setText('aiRecommendationText', pred.recommendation);
   drawRiskGauge(pred.probability, pred.color || '#06b6d4');
 }
 
@@ -1241,19 +1682,21 @@ async function fetchPredictionHistory() {
   try {
     const response = await fetch('/api/history?limit=10');
     if (!response.ok) return;
-
     const data = await response.json();
-    if (data.status === 'success' && data.history) {
-      renderHistoryTable(data.history);
-    }
+    if (data.status === 'success' && data.history) renderHistoryTable(data.history);
   } catch (err) {
-    console.error("History fetch error:", err);
+    console.error('History fetch error:', err);
   }
 }
 
 function renderHistoryTable(records) {
   const tbody = document.getElementById('historyTableBody');
   if (!tbody) return;
+
+  if (records.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="8" style="text-align: center; color: var(--text-dim); padding: 18px;">No prediction records yet.</td></tr>';
+    return;
+  }
 
   tbody.innerHTML = records.map(r => `
     <tr>
@@ -1271,33 +1714,32 @@ function renderHistoryTable(records) {
 
 function getBadgeClass(risk) {
   if (!risk) return 'risk-low';
-  if (risk.includes('Very Low')) return 'risk-very-low';
-  if (risk.includes('Low')) return 'risk-low';
-  if (risk.includes('Moderate')) return 'risk-moderate';
-  if (risk.includes('High')) return 'risk-high';
-  if (risk.includes('Severe')) return 'risk-severe';
+  const r = risk.toLowerCase();
+  if (r.includes('very low')) return 'risk-very-low';
+  if (r.includes('low')) return 'risk-low';
+  if (r.includes('moderate') || r.includes('medium')) return 'risk-moderate';
+  if (r.includes('severe')) return 'risk-severe';
+  if (r.includes('high')) return 'risk-high';
   return 'risk-low';
 }
 
-function startAutoRefreshTimer() {
+function startFallbackTimer() {
   if (appState.timerId) clearInterval(appState.timerId);
-
   appState.timerId = setInterval(() => {
     appState.secondsRemaining--;
     if (appState.secondsRemaining <= 0) {
       appState.secondsRemaining = appState.autoRefreshIntervalSeconds;
-      fetchWeatherData({ city: appState.city, lat: appState.lat, lon: appState.lon });
+      if (!appState.eventSource && appState.streamActive) {
+        fetchWeatherData({ city: appState.city, lat: appState.lat, lon: appState.lon, saveHistory: false, fresh: true });
+      }
     }
-    updateTimerDisplay();
+    const el = document.getElementById('autoRefreshTimer');
+    if (el && !appState.eventSource) {
+      const mins = Math.floor(appState.secondsRemaining / 60);
+      const secs = appState.secondsRemaining % 60;
+      el.textContent = `Poll refresh in ${mins}:${secs < 10 ? '0' : ''}${secs}`;
+    }
   }, 1000);
-}
-
-function updateTimerDisplay() {
-  const el = document.getElementById('autoRefreshTimer');
-  if (!el) return;
-  const mins = Math.floor(appState.secondsRemaining / 60);
-  const secs = appState.secondsRemaining % 60;
-  el.textContent = `Auto-refresh in ${mins}:${secs < 10 ? '0' : ''}${secs}`;
 }
 
 function setText(id, text) {
@@ -1305,7 +1747,7 @@ function setText(id, text) {
   if (el) el.textContent = text;
 }
 
-function showAlert(msg, type = "error") {
+function showAlert(msg, type = 'error') {
   const banner = document.getElementById('alertBanner');
   const text = document.getElementById('alertText');
   if (banner && text) {
